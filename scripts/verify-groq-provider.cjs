@@ -1,0 +1,125 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const load = require('./load-typescript.cjs');
+const adapter = load('lib/groq-provider.ts');
+
+test('maps modes, routes vision separately, and does not send unsupported reasoning flags', () => {
+  assert.equal(adapter.groqModelForMode('fast'), 'openai/gpt-oss-20b');
+  assert.equal(adapter.groqModelForMode('enhanced'), 'openai/gpt-oss-120b');
+  assert.equal(adapter.groqVisionModel(), 'qwen/qwen3.8-27b');
+  assert.equal(adapter.reasoningForGroq('qwen/qwen3.8-27b', 'low').reasoning_effort, undefined);
+  assert.equal(adapter.reasoningForGroq('openai/gpt-oss-120b', 'high').reasoning_effort, 'high');
+  assert.equal(adapter.groqSearchModel('llama-3.1-8b-instant'), 'openai/gpt-oss-20b');
+});
+
+test('only copies valid provider-returned source links from executed tools and annotations', () => {
+  const rows = adapter.groqSearchSources({
+    content: 'Never promote https://model-written.example to a source.',
+    executed_tools: [
+      {search_results: {results: [{url:'https://official.example/one'}, {url:'javascript:alert(1)'}]}},
+      {search_results: [{url:'https://official.example/two'}, {url:'https://user:pw@example.com'}]},
+    ],
+    annotations: [{url_citation:{url:'https://official.example/three'}}],
+  });
+  assert.deepEqual(Array.from(rows, row=>row.url), [
+    'https://official.example/one','https://official.example/two','https://official.example/three',
+  ]);
+});
+
+const { NextRequest } = require('next/server');
+const endpoint = 'https://preview.example/api/intent';
+const groq = 'https://api.groq.com/openai/v1/chat/completions';
+const response = msg => Response.json({choices:[{message:msg}]});
+const tool = (id, name, args = {}) => ({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
+function harness({tier = 'free', replies = [], quotaAllowed = true, key = 'fake-preview-key'} = {}) {
+  const calls = [];
+  const env = {NEXT_PUBLIC_SUPABASE_URL:'https://supabase.example',SUPABASE_SECRET_KEY:'fake-service',GROQ_API:key};
+  const fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.href === groq) {
+      assert.equal(init.headers.Authorization, 'Bearer fake-preview-key');
+      calls.push(JSON.parse(init.body));
+      assert.ok(replies.length, 'unexpected inference call');
+      return response(replies.shift());
+    }
+    assert.equal(url.hostname, 'supabase.example');
+    if (url.pathname === '/auth/v1/user') return Response.json({id:'preview-user',email_confirmed_at:'2026-11-01'});
+    if (url.pathname.endsWith('/loosemouth_billing_entitlements')) return Response.json([{tier,subscription_status:'active'}]);
+    if (url.pathname.endsWith('/consume_inference_quota')) return Response.json([{allowed:quotaAllowed,remaining:9}]);
+    if (url.pathname.endsWith('/loosemouth_usage_events')) return new Response(null,{status:201});
+    throw Error('Unexpected mock request');
+  };
+  const post = (body, {authenticated=false, artifact=false}={}) => {
+    const path = artifact ? 'app/api/intent/artifact/route.ts' : 'app/api/intent/route.ts';
+    const headers = {'content-type':'application/json'};
+    if (authenticated) headers.authorization = 'Bearer fake-user';
+    return load(path, env, fetch).POST(new NextRequest(artifact ? endpoint+'/artifact' : endpoint,{
+      method:'POST',headers,body:JSON.stringify(body),
+    }));
+  };
+  return {post,calls};
+}
+
+test('chat uses Groq and keeps guest limits; image input selects the supported vision model', async () => {
+  const {post,calls}=harness({replies:[{content:'Chat answer'},{content:'Image answer'}]});
+  const chat=await post({message:'Tell me a short story.'});
+  assert.equal(chat.status,200);
+  assert.equal(chat.headers.get('x-ratelimit-limit'),'5');
+  assert.equal((await chat.json()).provider,'groq');
+  assert.equal(calls[0].model,'openai/gpt-oss-20b');
+  const image=await post({message:'What is shown?',image_url:'data:image/png;base64,AAAA'});
+  assert.equal(image.status,200);
+  assert.equal(calls[1].model,'qwen/qwen3.8-27b');
+  assert.equal(calls[1].messages[1].content[1].image_url.url,'data:image/png;base64,AAAA');
+  assert.equal(calls[1].reasoning_effort,undefined);
+});
+
+test('search calls only browser_search and returns provider source metadata', async () => {
+  const {post,calls}=harness({replies:[{
+    content:'Official answer.',
+    executed_tools:[{search_results:[{title:'Verified source',url:'https://source.example/?utm_source=test'}]}],
+  }]});
+  const res=await post({message:'Find a source.',search:true});
+  assert.equal(res.status,200);
+  assert.deepEqual(calls[0].tools,[{type:'browser_search'}]);
+  const data=await res.json();
+  assert.equal(data.sources[0].url,'https://source.example');
+  assert.equal(data.warning,null);
+});
+
+test('workbench remains gated and only prepares a checked artifact for paid access', async () => {
+  const guest=harness();
+  assert.equal((await guest.post({message:'Draft a report',workspace_agent:true})).status,403);
+  assert.equal((await guest.post({prompt:'Draft a report'},{artifact:true})).status,401);
+  assert.equal(guest.calls.length,0);
+  const paid=harness({tier:'paid',replies:[
+    {tool_calls:[tool('a','read_conversation')]},
+    {tool_calls:[tool('b','open_workbench',{kind:'report',brief:'Draft the report.'})]},
+    {content:'The brief is ready for review.'},
+    {tool_calls:[tool('c','read_context')]},
+    {tool_calls:[tool('d','read_artifact')]},
+    {tool_calls:[tool('e','write_draft',{title:'Report',markdown:'A checked draft.'})]},
+    {tool_calls:[tool('f','check_draft')]},
+  ]});
+  const options={authenticated:true};
+  const opened=await paid.post({message:'Draft a report',workspace_agent:true},options);
+  assert.equal(opened.status,200);
+  assert.equal((await opened.json()).workspace_action.kind,'report');
+  const blocked=await paid.post({kind:'applet',prompt:'Build a useful applet.'},{...options,artifact:true});
+  assert.equal(blocked.status,403);
+  const built=await paid.post({kind:'report',prompt:'Draft a report.'},{...options,artifact:true});
+  assert.equal(built.status,200);
+  const data=await built.json();
+  assert.equal(data.provider,'groq');
+  assert.equal(data.artifact.markdown,'A checked draft.');
+  assert.equal(data.activity.at(-1).tool,'check_draft');
+});
+
+test('quota denial and an unconfigured provider do not start inference', async () => {
+  const capped=harness({quotaAllowed:false});
+  assert.equal((await capped.post({message:'Hello'})).status,429);
+  assert.equal(capped.calls.length,0);
+  const noKey=harness({key:''});
+  assert.equal((await noKey.post({message:'Hello'})).status,503);
+  assert.equal(noKey.calls.length,0);
+});

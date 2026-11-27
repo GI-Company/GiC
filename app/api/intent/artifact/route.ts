@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { user, entitlement, consumeWorkbenchQuota, WORKBENCH_LIMIT } from '@/lib/workbench-access';
 import { runArtifactAgent } from '@/lib/artifact-agent';
-import { geminiModelForMode, getGeminiKey } from '@/lib/gemini-provider';
+import { groqModelForMode, getGroqKey } from '@/lib/groq-provider';
 
 export const runtime = 'nodejs';
 
@@ -129,15 +129,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Describe what you want LooseMouth to build.' }, { status: 400 });
   }
 
-  const key = getGeminiKey();
+  const key = getGroqKey();
   if (!key) {
     return NextResponse.json({ error: 'Workbench generation is not configured.' }, { status: 503 });
   }
 
   try {
-    const model = geminiModelForMode(kind === 'applet' ? 'enhanced' : 'medium');
+    const model = groqModelForMode(kind === 'applet' ? 'enhanced' : 'medium');
     const result = await runArtifactAgent({ key, model, kind, prompt, context: conversationContext(body.conversation_context), current: body.current, normalize: normalizeArtifact });
-    const response = NextResponse.json({ kind, ...result, model, provider: 'gemini' });
+    const response = NextResponse.json({ kind, ...result, model, provider: 'groq' });
     response.headers.set('X-RateLimit-Limit', String(WORKBENCH_LIMIT));
     response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
     if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);

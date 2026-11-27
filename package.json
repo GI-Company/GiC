@@ -10,6 +10,7 @@
     "clean": "next clean",
     "test:conversion": "node --test scripts/verify-conversion.cjs",
     "test:agents": "node --test scripts/verify-agents.cjs",
+    "test:groq": "node --test scripts/verify-groq-provider.cjs",
     "test:intent-router": "node --test scripts/verify-intent-router.cjs",
     "test:research": "node --test scripts/verify-research-reader.cjs scripts/verify-public-mcp.cjs scripts/verify-virtual-lab-studio.cjs"
   },

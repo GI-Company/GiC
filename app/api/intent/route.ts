@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { runWorkspaceAgent } from '@/lib/workspace-agent';
-import { GEMINI_CHAT_URL, geminiModelForMode, getGeminiKey, groundedGeminiAnswer, type HostedMode } from '@/lib/gemini-provider';
+import { GROQ_CHAT_URL, groqModelForMode, getGroqKey, groundedGroqAnswer, groqSearchModel, groqVisionModel, reasoningForGroq, type HostedMode } from '@/lib/groq-provider';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
 import { buildCalculatorAgentMessage, calculatorRoutingMetadata, routeMathIntent } from '@/lib/intent-math-router';
 
@@ -127,14 +127,14 @@ function validImageUrl(value: unknown): string | null {
 
 export async function GET(request: NextRequest) {
   const user = await authenticatedUser(request);
-  if (!getGeminiKey()) return error('LooseMouth hosted inference is not configured yet.', 503);
+  if (!getGroqKey()) return error('LooseMouth hosted inference is not configured yet.', 503);
   return NextResponse.json({
     models: ['fast', 'medium', 'enhanced'] as LooseMouthMode[],
     authenticated: Boolean(user),
     anonymousLimit: 5,
     multimodal: true,
-    provider: 'gemini',
-    disclosure: 'Hosted inference is supplied by Google Gemini. Global Intent Company independently develops its INTENT foundation models and private AI infrastructure.',
+    provider: 'groq',
+    disclosure: 'Hosted inference is supplied by Groq. Global Intent Company independently develops its INTENT foundation models and private AI infrastructure.',
   }, { headers: jsonHeaders });
 }
 
@@ -185,15 +185,15 @@ export async function POST(request: NextRequest) {
     return response;
   }
 
-  const geminiKey = getGeminiKey();
-  if (!geminiKey) return error('LooseMouth hosted inference is not configured yet.', 503);
+  const groqKey = getGroqKey();
+  if (!groqKey) return error('LooseMouth hosted inference is not configured yet.', 503);
 
   if (body.workspace_agent === true) {
     if (tier === 'free') return error('Workspace agent actions require Paid or Enhanced access.', 403);
     if (body.search === true || body.image_url) return error('Turn off web search and remove image attachments for workspace agent mode.', 400);
     try {
-      const agent = await runWorkspaceAgent({ key: geminiKey, model: geminiModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier });
-      const response = NextResponse.json({ session_id: typeof body.session_id === 'string' ? body.session_id : randomUUID(), answer: agent.answer, workspace_action: agent.action, activity: agent.activity, sources: [], warning: null, mode: 'fast', provider: 'gemini' }, { headers: jsonHeaders });
+      const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier });
+      const response = NextResponse.json({ session_id: typeof body.session_id === 'string' ? body.session_id : randomUUID(), answer: agent.answer, workspace_action: agent.action, activity: agent.activity, sources: [], warning: null, mode: 'fast', provider: 'groq' }, { headers: jsonHeaders });
       response.headers.set('X-RateLimit-Limit', String(quotaLimit));
       response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
       if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
@@ -212,14 +212,15 @@ export async function POST(request: NextRequest) {
   const mathRoute = routeMathIntent(message);
   const routedMessage = mathRoute.intent === 'math' ? buildCalculatorAgentMessage(message, mathRoute) : message;
   if (searchEnabled && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
-  const candidates = [geminiModelForMode(mode)];
+  const modeModel = groqModelForMode(mode);
+  const candidates = [imageUrl ? groqVisionModel() : searchEnabled ? groqSearchModel(modeModel) : modeModel];
 
   const system = [
     'You are LooseMouth, the public AI interface for Global Intent Company.',
     'Be useful, direct, accurate, and concise unless the user asks for depth.',
     'Use readable Markdown: short paragraphs, descriptive headings for longer answers, lists, and fenced code blocks with language labels. Use compact GFM tables when comparisons benefit from columns. Do not wrap the entire answer in a code fence.',
     'Do not claim that you are a model developed by Global Intent Company.',
-    'Hosted inference is currently supplied through Google Gemini while Global Intent Company researches and develops private AI models and infrastructure.',
+    'Hosted inference is currently supplied through Groq while Global Intent Company researches and develops private AI models and infrastructure.',
     'If asked about the company, distinguish current hosted inference from Global Intent Company research clearly.',
     'When web research is enabled, ground factual claims in the browser-search results. Do not invent citations or source URLs.',
   ].join(' ');
@@ -241,8 +242,8 @@ export async function POST(request: NextRequest) {
       let answer = '';
       let rawSearchResults: Array<{ title?: string; url?: string; content?: string; published_date?: string }> = [];
       if (searchEnabled) {
-        const grounded = await groundedGeminiAnswer({
-          key: geminiKey, model, system, prompt: researchInstruction,
+        const grounded = await groundedGroqAnswer({
+          key: groqKey, model, system, prompt: researchInstruction,
           maxOutputTokens: maxTokens, signal: AbortSignal.timeout(90_000),
         });
         answer = grounded.answer;
@@ -253,18 +254,18 @@ export async function POST(request: NextRequest) {
           messages: [{ role: 'system', content: system }, { role: 'user', content: userContent }],
           max_completion_tokens: maxTokens,
           temperature: mode === 'fast' ? 0.5 : 0.65,
-          reasoning_effort: mode === 'fast' ? 'low' : mode === 'medium' ? 'medium' : 'high',
+          ...reasoningForGroq(model, mode === 'fast' ? 'low' : mode === 'medium' ? 'medium' : 'high'),
         };
-        const upstream = await fetch(GEMINI_CHAT_URL, {
+        const upstream = await fetch(GROQ_CHAT_URL, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${geminiKey}`, 'Content-Type': 'application/json' },
+          headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
           cache: 'no-store',
           signal: AbortSignal.timeout(90_000),
         });
         if (!upstream.ok) {
           lastStatus = upstream.status;
-          lastMessage = upstream.status === 429 ? 'Gemini rate limit reached. Please try again later.' : 'Gemini inference is unavailable.';
+          lastMessage = upstream.status === 429 ? 'Groq rate limit reached. Please try again later.' : 'Groq inference is unavailable.';
           continue;
         }
         const data = await upstream.json() as {
@@ -290,7 +291,7 @@ export async function POST(request: NextRequest) {
                 user_id: user!.id,
                 session_id: /^[0-9a-f-]{36}$/i.test(responseSessionId) ? responseSessionId : null,
                 mode,
-                provider: 'gemini',
+                provider: 'groq',
                 provider_model: model,
                 search_enabled: searchEnabled,
                 search_depth: searchEnabled ? searchDepth : null,
@@ -311,10 +312,10 @@ export async function POST(request: NextRequest) {
         session_id: responseSessionId,
         answer,
         sources,
-        warning: null,
+        warning: searchEnabled && !sources.length ? 'Search returned no verifiable source links.' : null,
         mode,
         model,
-        provider: 'gemini',
+        provider: 'groq',
         account_tier: tier,
         research: searchEnabled ? {
           depth: searchDepth,

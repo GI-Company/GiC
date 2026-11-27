@@ -952,7 +952,7 @@ export default function IntentClient({
           <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-600">
             <p className="font-semibold text-slate-900">{billing.tier === 'enhanced' ? 'Enhanced Workspace · $14.99/month' : billing.tier === 'paid' ? 'Paid Workspace · $4.99/month' : 'Support private AI R&D · $4.99/month'}</p>
             <p className="mt-1">{billing.tier === 'enhanced' ? 'Reports and runnable applet workflows are unlocked for your account.' : billing.tier === 'paid' ? 'Reports are unlocked in your Workbench. Enhanced Workspace adds runnable applets.' : 'Support helps fund Global Intent Company research into privately operated models, compute, and verifiable AI infrastructure.'}</p>
-            <p className="mt-2 text-[10px] text-slate-500">Current hosted LooseMouth inference is provided through Google Gemini.</p>
+            <p className="mt-2 text-[10px] text-slate-500">Current hosted LooseMouth inference is provided through Groq.</p>
           </div>
 
           <div className="mt-6 hidden space-y-5 lg:block">
@@ -987,7 +987,7 @@ export default function IntentClient({
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5">
                   <span>Transport</span>
-                  <span className="text-emerald-700">Hosted via Google Gemini</span>
+                  <span className="text-emerald-700">Hosted via Groq</span>
                 </div>
               </div>
             </div>
@@ -1656,7 +1656,7 @@ export default function IntentClient({
                         </label>
                       )}
 
-                      {billing.tier !== 'free' && <label title="Let the Gemini-powered agent read this chat and open a report or applet brief. You review, build and save in the workbench." className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" aria-label="Workspace agent" checked={workspaceAgent} disabled={busy} onChange={(event) => { setWorkspaceAgent(event.target.checked); if (event.target.checked) { setSearch(false); setImageAttachment(null); } }} className="h-4 w-4 accent-blue-600"/>Agent</label>}
+                      {billing.tier !== 'free' && <label title="Let the Groq-powered agent read this chat and open a report or applet brief. You review, build and save in the workbench." className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" aria-label="Workspace agent" checked={workspaceAgent} disabled={busy} onChange={(event) => { setWorkspaceAgent(event.target.checked); if (event.target.checked) { setSearch(false); setImageAttachment(null); } }} className="h-4 w-4 accent-blue-600"/>Agent</label>}
 
                       {search && (
                         <div className="hidden rounded-lg border border-slate-200 bg-slate-50 p-1 sm:inline-flex" role="group" aria-label="Web research depth">
