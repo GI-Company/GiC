@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { runWorkspaceAgent } from '@/lib/workspace-agent';
-import { GROQ_CHAT_URL, groqModelForMode, getGroqKey, groundedGroqAnswer, groqSearchModel, groqVisionModel, reasoningForGroq, type HostedMode } from '@/lib/groq-provider';
+import { GROQ_CHAT_URL, groqModelForMode, getGroqKey, groundedGroqAnswer, groqSearchModel, groqVisionModel, reasoningForGroq, isSearchOptionalGreeting, type HostedMode } from '@/lib/groq-provider';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
 import { buildCalculatorAgentMessage, calculatorRoutingMetadata, routeMathIntent } from '@/lib/intent-math-router';
 
@@ -203,7 +203,8 @@ export async function POST(request: NextRequest) {
 
   const requestedMode = modeFrom(body.model ?? body.mode);
   const mode: LooseMouthMode = tier === 'enhanced' ? requestedMode : requestedMode === 'enhanced' ? 'medium' : requestedMode;
-  const searchEnabled = body.search === true || body.search === 'true';
+  const searchRequested = body.search === true || body.search === 'true';
+  const searchEnabled = searchRequested && !isSearchOptionalGreeting(message);
   const searchDepth = body.search_depth === 'deep' ? 'deep' : 'quick';
   const dataCollectionEnabled = tier === 'free' || body.data_collection_enabled !== false;
   const imageUrl = body.image_url == null ? null : validImageUrl(body.image_url);
@@ -211,7 +212,7 @@ export async function POST(request: NextRequest) {
 
   const mathRoute = routeMathIntent(message);
   const routedMessage = mathRoute.intent === 'math' ? buildCalculatorAgentMessage(message, mathRoute) : message;
-  if (searchEnabled && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
+  if (searchRequested && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
   const modeModel = groqModelForMode(mode);
   const candidates = [imageUrl ? groqVisionModel() : searchEnabled ? groqSearchModel(modeModel) : modeModel];
 
@@ -225,7 +226,7 @@ export async function POST(request: NextRequest) {
     'When web research is enabled, ground factual claims in the browser-search results. Do not invent citations or source URLs.',
   ].join(' ');
 
-  const maxTokens = searchEnabled && searchDepth === 'deep' ? 3200 : mode === 'enhanced' ? 3200 : mode === 'medium' ? 2000 : 1200;
+  const maxTokens = searchEnabled ? (searchDepth === 'deep' ? 3200 : 2048) : mode === 'enhanced' ? 3200 : mode === 'medium' ? 2000 : 1200;
   let lastStatus = 502;
   let lastMessage = 'Hosted inference is temporarily unavailable.';
 
@@ -312,7 +313,7 @@ export async function POST(request: NextRequest) {
         session_id: responseSessionId,
         answer,
         sources,
-        warning: searchEnabled && !sources.length ? 'Search returned no verifiable source links.' : null,
+        warning: searchEnabled && !sources.length ? 'No verifiable web sources were returned; this answer is not independently web-verified.' : null,
         mode,
         model,
         provider: 'groq',
@@ -333,8 +334,9 @@ export async function POST(request: NextRequest) {
       if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
       return response;
     } catch {
+      console.warn('[loosemouth:groq] inference failed', { model, searchEnabled });
       lastStatus = 502;
-      lastMessage = 'Hosted inference is temporarily unavailable.';
+      lastMessage = searchEnabled ? 'Web search is temporarily unavailable. Turn off Web to use normal chat, or try again.' : 'Hosted inference is temporarily unavailable.';
     }
   }
 

@@ -50,6 +50,11 @@ export function groqSearchSources(message: SearchMessage): Source[] {
   });
 }
 
+/** Greetings and acknowledgements do not require a provider web-tool call. */
+export function isSearchOptionalGreeting(message: string): boolean {
+  return /^(?:hello|hi|hey|good morning|good afternoon|good evening|thanks|thank you|bye|goodbye)[.!?,\s]*$/i.test(message.trim());
+}
+
 export function groqSearchModel(model: string): string {
   return /^openai\/gpt-oss-(20b|120b)$/.test(model) ? model : 'openai/gpt-oss-20b';
 }
@@ -65,17 +70,24 @@ export async function groundedGroqAnswer({key, model, system, prompt, maxOutputT
       model: searchModel,
       messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       max_completion_tokens: maxOutputTokens,
-      reasoning_effort: 'low',
+      reasoning_effort: 'medium',
       tools: [{ type: 'browser_search' }],
-      tool_choice: 'required',
+      tool_choice: 'auto',
     }),
     cache: 'no-store',
     signal,
   });
-  if (!upstream.ok) throw new Error(upstream.status === 429 ? 'Groq rate limit reached.' : 'Groq grounded search unavailable.');
+  if (!upstream.ok) {
+    // Log status/model only: never record API keys, user prompts, or provider response bodies.
+    console.warn('[loosemouth:groq-search] upstream rejected request', { status: upstream.status, model: searchModel });
+    throw new Error(upstream.status === 429 ? 'Groq rate limit reached.' : 'Groq grounded search unavailable.');
+  }
   const data = await upstream.json() as { choices?: Array<{ message?: SearchMessage }> };
   const message = data.choices?.[0]?.message;
   const answer = message?.content?.trim();
-  if (!message || !answer) throw new Error('Groq did not return a search answer.');
+  if (!message || !answer) {
+    console.warn('[loosemouth:groq-search] empty answer', { model: searchModel });
+    throw new Error('Groq did not return a search answer.');
+  }
   return {answer, sources:groqSearchSources(message)};
 }

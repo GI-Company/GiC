@@ -37,7 +37,7 @@ export default function LooseMouthModelPicker({
         }}
         className={`min-h-11 min-w-0 rounded-xl border border-slate-400 bg-white px-3 py-2 text-sm font-semibold text-slate-950 shadow-sm outline-none transition hover:border-blue-600 focus-visible:border-blue-700 focus-visible:ring-2 focus-visible:ring-blue-300 ${compact ? 'max-w-full w-full sm:w-auto' : 'w-full'}`}
       >
-        <option value="standard">LooseMouth · Gemini (Fast / Medium / Enhanced)</option>
+        <option value="standard">LooseMouth · Groq (Fast / Medium / Enhanced)</option>
         <option value="mini">INTENT RLSE-v2 · Facts-500</option>
         <option value="sft1000">INTENT RLSE-v2 · SFT-1000</option>
       </select>

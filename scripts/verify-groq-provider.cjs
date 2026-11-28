@@ -82,9 +82,30 @@ test('search calls only browser_search and returns provider source metadata', as
   const res=await post({message:'Find a source.',search:true});
   assert.equal(res.status,200);
   assert.deepEqual(calls[0].tools,[{type:'browser_search'}]);
+  assert.equal(calls[0].tool_choice,'auto');
+  assert.equal(calls[0].max_completion_tokens,2048);
   const data=await res.json();
   assert.equal(data.sources[0].url,'https://source.example');
   assert.equal(data.warning,null);
+});
+
+test('a web-enabled greeting uses ordinary Groq inference without inventing sources', async () => {
+  const {post,calls}=harness({replies:[{content:'Hello!'}]});
+  const res=await post({message:'Hello!',search:true});
+  assert.equal(res.status,200);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].tools,undefined);
+  const data=await res.json();
+  assert.equal(data.answer,'Hello!');
+  assert.deepEqual(data.sources,[]);
+  assert.equal(data.research,undefined);
+});
+
+test('a search answer without provider source links is explicitly unverified', async () => {
+  const {post}=harness({replies:[{content:'An answer without sources.'}]});
+  const res=await post({message:'Find recent news.',search:true});
+  assert.equal(res.status,200);
+  assert.match((await res.json()).warning,/not independently web-verified/);
 });
 
 test('workbench remains gated and only prepares a checked artifact for paid access', async () => {
