@@ -16,6 +16,8 @@ export async function GET(
   }
 
   const large = size >= 512;
+  const monogramSize = large ? 174 : Math.round(size * 0.34);
+  const footerSize = large ? 30 : Math.round(size * 0.06);
 
   return new ImageResponse(
     (
@@ -48,10 +50,9 @@ export async function GET(
           <div
             style={{
               display: 'flex',
-              fontSize: large ? 174 : Math.round(size * 0.34),
+              fontSize: monogramSize,
               fontWeight: 800,
-              letterSpacing: '-0.08em',
-              transform: 'translateX(-0.04em)',
+              letterSpacing: -Math.round(monogramSize * 0.08),
             }}
           >
             LM
@@ -62,9 +63,9 @@ export async function GET(
             position: 'absolute',
             bottom: large ? 42 : Math.round(size * 0.075),
             display: 'flex',
-            fontSize: large ? 30 : Math.round(size * 0.06),
+            fontSize: footerSize,
             fontWeight: 700,
-            letterSpacing: '0.16em',
+            letterSpacing: Math.round(footerSize * 0.16),
             color: '#bfdbfe',
           }}
         >
