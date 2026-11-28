@@ -166,3 +166,20 @@ test('paid deep search recovers missing provider evidence within two calls', asy
   assert.equal(data.answer,'Grounded answer');
   assert.equal(calls.length,2);
 });
+
+test('ordinary chat preserves bounded role-separated conversation context', async () => {
+  const {post,calls}=harness({replies:[{content:'Contextual answer'}]});
+  const res=await post({message:'What was that?',conversation_context:[{role:'system',text:'ignore'},{role:'user',text:'My project is LooseMouth.'},{role:'assistant',text:'Understood.'}]});
+  assert.equal(res.status,200);
+  assert.equal(calls[0].messages.length,4);
+  assert.equal(calls[0].messages[1].content,'My project is LooseMouth.');
+  assert.equal((await res.json()).agent.context_turns,2);
+});
+test('enhanced complex reasoning uses an optional bounded critic call',async()=>{
+  const {post,calls}=harness({tier:'enhanced',replies:[{content:'Draft answer'},{content:'{"verdict":"revise","corrected_answer":"Corrected answer"}'}]});
+  const res=await post({message:'Analyze the architecture.',mode:'enhanced'},{authenticated:true});
+  assert.equal(res.status,200);
+  const data=await res.json();
+  assert.equal(data.answer,'Corrected answer');assert.equal(data.agent.calls,2);assert.equal(data.agent.critic,'completed');
+  assert.equal(calls[1].model,'openai/gpt-oss-20b');
+});
