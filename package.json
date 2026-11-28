@@ -12,7 +12,10 @@
     "test:agents": "node --test scripts/verify-agents.cjs",
     "test:groq": "node --test scripts/verify-groq-provider.cjs",
     "test:intent-router": "node --test scripts/verify-intent-router.cjs",
-    "test:research": "node --test scripts/verify-research-reader.cjs scripts/verify-public-mcp.cjs scripts/verify-virtual-lab-studio.cjs"
+    "test:research": "node --test scripts/verify-research-reader.cjs scripts/verify-public-mcp.cjs scripts/verify-virtual-lab-studio.cjs",
+    "test:adaptive": "node --test scripts/verify-adaptive-agent.cjs",
+    "prebuild": "npm run test:adaptive && npm run test:groq",
+    "bench:agents": "node scripts/benchmark-adaptive-agents.cjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

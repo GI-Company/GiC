@@ -498,7 +498,7 @@ export default function IntentClient({
         body: JSON.stringify(researchAgent === 'off' ? {
           message: text,
           workspace_agent: workspaceAgent && billing.tier !== 'free',
-          conversation_context: workspaceAgent ? turns.slice(-8).map(turn => ({ role: turn.role, text: turn.text })) : undefined,
+          conversation_context: turns.slice(-12).map(turn => ({ role: turn.role, text: turn.text.slice(0, 1600) })),
           model,
           session_id: sessionId,
           search,
