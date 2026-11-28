@@ -36,7 +36,7 @@ export function planAgent(input: {
 /** Only unambiguous numeric expressions qualify for the no-cloud path. */
 export function isBareArithmetic(message: string): boolean {
   const value = message.trim().replace(/^(?:calculate|evaluate|what is)\s+/i, '').replace(/[?=]\s*$/, '').trim();
-  return value.length <= 128 && /^[\d\s.+*/^()%\-]+$/.test(value) && /\d/.test(value) && /[+*/^%\-]/.test(value);
+  return value.length <= 128 && !value.includes('^') && /^[\d\s.+*/^()%\-]+$/.test(value) && /\d/.test(value) && /[+*/^%\-]/.test(value);
 }
 
 export type Evidence = { title?: string; url?: string; content?: string; published_date?: string };

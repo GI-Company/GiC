@@ -144,3 +144,25 @@ test('quota denial and an unconfigured provider do not start inference', async (
   assert.equal((await noKey.post({message:'Hello'})).status,503);
   assert.equal(noKey.calls.length,0);
 });
+
+test('bare arithmetic bypasses Groq after normal quota checks', async () => {
+  const {post,calls}=harness();
+  const res=await post({message:'2+2'});
+  assert.equal(res.status,200);
+  const data=await res.json();
+  assert.equal(data.answer,'4');
+  assert.equal(data.provider,'local');
+  assert.equal(data.agent.calls,0);
+  assert.equal(res.headers.get('x-intent-provider-calls'),'0');
+  assert.equal(calls.length,0);
+});
+test('paid deep search recovers missing provider evidence within two calls', async () => {
+  const {post,calls}=harness({tier:'paid',replies:[{content:'First answer without links'},{content:'Grounded answer',annotations:[{url_citation:{url:'https://example.org',title:'Example'}}]}]});
+  const res=await post({message:'Research a source.',search:true,search_depth:'deep'},{authenticated:true});
+  assert.equal(res.status,200);
+  const data=await res.json();
+  assert.equal(data.agent.calls,2);
+  assert.equal(data.agent.evidence,'provider_links');
+  assert.equal(data.answer,'Grounded answer');
+  assert.equal(calls.length,2);
+});

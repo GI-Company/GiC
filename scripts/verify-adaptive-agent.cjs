@@ -14,7 +14,7 @@ test('tier gates and complex reasoning remain bounded', () => {
 });
 test('local arithmetic only matches unambiguous numeric expressions', () => {
   for(const s of ['2+2','what is 16 * 9?','calculate 5%']) assert.equal(isBareArithmetic(s),true,s);
-  for(const s of ['Compare 3+4 with 9','What happened in 2026?','Hello','2+2 and explain why']) assert.equal(isBareArithmetic(s),false,s);
+  for(const s of ['Compare 3+4 with 9','What happened in 2026?','Hello','2+2 and explain why','-2^2']) assert.equal(isBareArithmetic(s),false,s);
 });
 test('guest deep research never uses a second call', async () => {
   const p=make({message:'Research news',greeting:false,search:true,deep:true});
