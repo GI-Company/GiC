@@ -23,15 +23,19 @@ const legacySections: Record<string, string> = {
 export default function LandingAuthRedirect() {
   useEffect(() => {
     const hash = window.location.hash;
-    if (!hash) return;
-
-    // Preserve the Supabase OAuth callback flow before checking old page anchors.
+    // Supabase may fall back to the Site URL if a requested redirect is not allowlisted.
+    // Forward OAuth successes and errors to the sign-in screen before handling old anchors.
     const params = new URLSearchParams(hash.replace(/^#/, ''));
-    if (params.get('access_token') && params.get('refresh_token')) {
+    const query = new URLSearchParams(window.location.search);
+    const oauthError = params.has('error_code') || query.has('error_code') ||
+      (params.has('error') && params.has('error_description')) ||
+      (query.has('error') && query.has('error_description'));
+    if (oauthError || (params.has('access_token') && params.has('refresh_token'))) {
       window.location.replace('/intent' + window.location.search + hash);
       return;
     }
 
+    if (!hash) return;
     const destination = legacySections[hash.toLowerCase()];
     if (destination) window.location.replace(destination);
   }, []);

@@ -47,6 +47,8 @@ export default function IntentAuthGate() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googlePending, setGooglePending] = useState(false);
+  const googlePendingRef = useRef(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [showAuth, setShowAuth] = useState(false);
@@ -68,6 +70,18 @@ export default function IntentAuthGate() {
     }
   }, []);
 
+  useEffect(() => {
+    // A cancelled provider navigation can restore this page from the back/forward cache.
+    const resetGoogle = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        googlePendingRef.current = false;
+        setGooglePending(false);
+      }
+    };
+    window.addEventListener('pageshow', resetGoogle);
+    return () => window.removeEventListener('pageshow', resetGoogle);
+  }, []);
+
   const persist = useCallback((next: AuthSession | null) => {
     setSession(next);
     if (next) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -77,11 +91,29 @@ export default function IntentAuthGate() {
   useEffect(() => {
     let active = true;
     async function restore() {
+      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const query = new URLSearchParams(window.location.search);
+      const callbackError = hash.get('error_code') || query.get('error_code') || hash.get('error') || query.get('error');
+      const callbackDescription = hash.get('error_description') || query.get('error_description') || '';
+      const isOAuthCallback = Boolean(callbackError || callbackDescription || hash.has('access_token') || hash.has('refresh_token'));
+      const clearCallback = () => {
+        for (const key of ['error', 'error_code', 'error_description']) query.delete(key);
+        const search = query.toString();
+        window.history.replaceState(null, '', window.location.pathname + (search ? '?' + search : ''));
+      };
       try {
-        const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        if (callbackError || callbackDescription) {
+          const stateExpired = /state|expired/i.test(callbackError || '') || /state.*expired|state not found/i.test(callbackDescription);
+          throw new Error(stateExpired
+            ? 'Your Google sign-in attempt expired or was already used. Please select Continue with Google again.'
+            : 'Google sign-in could not be completed. Please try again.');
+        }
         const oauthAccessToken = hash.get('access_token');
         const oauthRefreshToken = hash.get('refresh_token');
         const oauthExpiresIn = Number(hash.get('expires_in') || 0);
+        if (isOAuthCallback && (!oauthAccessToken || !oauthRefreshToken)) {
+          throw new Error('Your sign-in response was incomplete. Please try again.');
+        }
         if (oauthAccessToken && oauthRefreshToken) {
           const userResponse = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
             headers: {
@@ -98,9 +130,10 @@ export default function IntentAuthGate() {
             expires_in: oauthExpiresIn || 3600,
             user,
           });
-          trackConversion('gic_auth_success', { method: 'google', ...(checkoutPlan(new URLSearchParams(window.location.search).get('plan')) ? { plan: checkoutPlan(new URLSearchParams(window.location.search).get('plan'))! } : {}) });
+          if (!active) return;
           persist(oauthSession);
-          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          clearCallback();
+          trackConversion('gic_auth_success', { method: 'google', ...(checkoutPlan(query.get('plan')) ? { plan: checkoutPlan(query.get('plan'))! } : {}) });
           return;
         }
 
@@ -115,8 +148,17 @@ export default function IntentAuthGate() {
         }
         const next = await refreshSession(stored.refresh_token);
         if (active) persist(next);
-      } catch {
-        localStorage.removeItem(STORAGE_KEY);
+      } catch (cause) {
+        if (!active) return;
+        if (isOAuthCallback) {
+          clearCallback();
+          setShowAuth(true);
+          setError(cause instanceof Error ? cause.message : 'Sign-in failed. Please try again.');
+          trackConversion('gic_auth_failed', { method: 'google', reason: 'auth_rejected' });
+        } else {
+          // Do not let blocked browser storage prevent the sign-in screen from rendering.
+          try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ }
+        }
       } finally {
         if (active) setChecked(true);
       }
@@ -160,7 +202,7 @@ export default function IntentAuthGate() {
   function intentRedirectUrl() {
     const host = window.location.hostname;
     const origin = host === 'globalintentcompany.space' || host === 'www.globalintentcompany.space'
-      ? 'https://globalintentcompany.space' : window.location.origin;
+      ? 'https://www.globalintentcompany.space' : window.location.origin;
     const url = new URL('/intent', origin);
     if (plan) url.searchParams.set('plan', plan);
     if (returnToLab) url.searchParams.set('return_to', returnToLab);
@@ -168,15 +210,27 @@ export default function IntentAuthGate() {
   }
 
   function signInWithGoogle() {
-    trackConversion('gic_auth_submitted', { method: 'google', mode, ...(plan ? { plan } : {}) });
-    const authorizeUrl = new URL(`${SUPABASE_URL}/auth/v1/authorize`);
-    authorizeUrl.searchParams.set('provider', 'google');
-    authorizeUrl.searchParams.set('redirect_to', intentRedirectUrl());
-    window.location.assign(authorizeUrl.toString());
+    if (googlePendingRef.current || busy) return;
+    googlePendingRef.current = true;
+    setGooglePending(true);
+    setError('');
+    setNotice('');
+    try {
+      trackConversion('gic_auth_submitted', { method: 'google', mode, ...(plan ? { plan } : {}) });
+      const authorizeUrl = new URL(`${SUPABASE_URL}/auth/v1/authorize`);
+      authorizeUrl.searchParams.set('provider', 'google');
+      authorizeUrl.searchParams.set('redirect_to', intentRedirectUrl());
+      window.location.assign(authorizeUrl.toString());
+    } catch {
+      googlePendingRef.current = false;
+      setGooglePending(false);
+      setError('Could not start Google sign-in. Please try again.');
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (googlePendingRef.current) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -322,10 +376,11 @@ export default function IntentAuthGate() {
           <button
             type="button"
             onClick={signInWithGoogle}
+            disabled={busy || googlePending}
             className="mt-6 flex w-full items-center justify-center gap-3 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-100"
           >
             <span aria-hidden="true" className="text-base font-bold">G</span>
-            Continue with Google
+            {googlePending ? 'Connecting to Google…' : 'Continue with Google'}
           </button>
 
           <div className="my-5 flex items-center gap-3 text-xs uppercase tracking-[0.12em] text-slate-500">
@@ -343,7 +398,7 @@ export default function IntentAuthGate() {
               <span className="text-sm font-medium text-slate-700">Password</span>
               <input type="password" required minLength={8} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
             </label>
-            <button disabled={busy} type="submit" className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+            <button disabled={busy || googlePending} type="submit" className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
               {busy ? 'Working…' : mode === 'signup' ? 'Create account' : 'Sign in'}
             </button>
           </form>
