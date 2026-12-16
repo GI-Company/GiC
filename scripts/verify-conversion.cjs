@@ -123,3 +123,23 @@ test('VirtualLab sign-in returns to the original page without initiating a payme
     assert.equal(labReturn(invalid), null);
   }
 });
+
+test('VirtualLab monthly plans require exactly one month per Stripe billing interval', async () => {
+  const load = require('./load-typescript.cjs');
+  const env = {
+    STRIPE_SECRET_KEY: 'fixture',
+    VLAB_STRIPE_RESEARCHER_PRICE_ID: 'price_Researcher',
+    VLAB_STRIPE_LABORATORY_PRICE_ID: 'price_Laboratory',
+  };
+  for (const count of [1, 3, 12, 0, undefined, '1']) {
+    const billing = load('lib/virtual-lab-billing.ts', env, async url => Response.json({
+      id: new URL(url).pathname.split('/').pop(),
+      active: true, currency: 'usd', unit_amount: 1000,
+      recurring: { interval: 'month', interval_count: count, usage_type: 'licensed' },
+    }));
+    for (const tier of ['researcher', 'laboratory']) {
+      const price = await billing.stripePrice(tier);
+      assert.equal(Boolean(price), count === 1, tier + ' interval_count=' + String(count));
+    }
+  }
+});
