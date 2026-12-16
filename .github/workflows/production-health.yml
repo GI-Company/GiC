@@ -1,21 +1,23 @@
 name: Production health
 on:
   schedule:
-    - cron: '4,14,24,34,44,54 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/production-health.yml']
+  deployment_status:
 
 permissions: {}
 concurrency:
-  group: production-health
+  group: production-health-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   smoke:
+    if: >-
+      github.event_name != 'deployment_status' ||
+      (github.event.deployment.environment == 'Production' &&
+       github.event.deployment_status.state == 'success')
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - name: Check public routes and canonical redirect
         shell: bash
@@ -25,13 +27,20 @@ jobs:
           body=$(mktemp)
           trap 'rm -f "$body"' EXIT
           failed=0
+          matches() {
+            if [[ "$1" == json ]]; then
+              jq -es "length == 1 and (.[0] | ($2))" "$body" >/dev/null 2>&1
+            else
+              grep -Eiq "$2" "$body"
+            fi
+          }
           check() {
-            local url=$1 pattern=$2 result
+            local url=$1 pattern=$2 expected=$3 status=${4:-200} format=${5:-text} result
             for attempt in 1 2; do
               if result=$(curl --silent --show-error --location --max-redirs 2 --proto '=https' \
                   --max-time 12 --connect-timeout 5 --max-filesize 2097152 \
                   --output "$body" --write-out '%{http_code} %{url_effective} %{time_total}' "$url") &&
-                  [[ "$result" == "200 $3 "* ]] && grep -Eiq "$pattern" "$body"; then
+                  [[ "$result" == "$status $expected "* ]] && matches "$format" "$pattern"; then
                 echo "PASS $url $result"
                 return 0
               fi
@@ -47,4 +56,7 @@ jobs:
           check "$origin/virtual-lab" '<title>[^<]*VirtualLab' "$origin/virtual-lab"
           check "$origin/robots.txt" '^Sitemap: https://www\.globalintentcompany\.space/sitemap\.xml' "$origin/robots.txt"
           check "$origin/sitemap.xml" '<loc>https://www\.globalintentcompany\.space/intent</loc>' "$origin/sitemap.xml"
+          # Anonymous GETs only. Never submit prompts or print response bodies.
+          check "$origin/api/intent" '.authenticated == false and (.models | type == "array" and index("fast") != null)' "$origin/api/intent" 200 json
+          check "$origin/api/research-agents" '(.error | type == "string" and length > 0) and (has("agents") | not)' "$origin/api/research-agents" 401 json
           exit "$failed"
