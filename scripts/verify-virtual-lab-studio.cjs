@@ -74,3 +74,12 @@ test('server access checks separate active VirtualLab tiers without revoking leg
   assert.match(route, /check\.aiTier==='enhanced'/);
   assert.doesNotMatch(route, /await.*update.*entitlement/i);
 });
+
+test('research selection clears parent-scoped IDs before requests are constructed', () => {
+  const { selectResearchRecord } = load('lib/virtual-lab-research-view.ts');
+  const initial = Object.freeze({ projectKey: 'i/a', experimentId: 'x', campaignId: 'c' });
+  const select = (field, value) => ({ ...selectResearchRecord(initial, field, value) });
+  assert.deepEqual(select('projectKey', 'i/b'), { projectKey: 'i/b', experimentId: '', campaignId: '' });
+  assert.deepEqual(select('experimentId', 'y'), { ...initial, experimentId: 'y', campaignId: '' });
+  assert.deepEqual(select('campaignId', ''), { ...initial, campaignId: '' });
+});

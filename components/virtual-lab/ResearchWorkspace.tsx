@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkoutAccessToken } from '@/lib/checkout-intent';
-import { campaignReadDisposition } from '@/lib/virtual-lab-research-view';
+import { campaignReadDisposition, emptySelection, selectResearchRecord, type ResearchSelection } from '@/lib/virtual-lab-research-view';
 
 type Project = { id: string; instance_id: string; name: string; domain_id: string };
 type Experiment = { id: string; label: string; research_question: string; status: string; created_at: string };
@@ -101,12 +101,11 @@ export default function ResearchWorkspace() {
   const [view, setView] = useState<ViewState>('loading');
   const [token, setToken] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectKey, setProjectKey] = useState('');
+  const [selection, setSelection] = useState(emptySelection);
+  const { projectKey, experimentId, campaignId } = selection;
   const [experiments, setExperiments] = useState<Experiment[]>([]);
-  const [experimentId, setExperimentId] = useState('');
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
-  const [campaignId, setCampaignId] = useState('');
   const [campaignDetail, setCampaignDetail] = useState<CampaignDetail | null>(null);
   const [campaignNotice, setCampaignNotice] = useState('');
   const [moreExperiments, setMoreExperiments] = useState(false);
@@ -119,9 +118,10 @@ export default function ResearchWorkspace() {
 
   const reset = useCallback((state: ViewState) => {
     setView(state);
-    setToken(null); setProjects([]); setProjectKey('');
-    setExperiments([]); setExperimentId(''); setCampaigns([]);
-    setCampaignId(''); setCampaignDetail(null); setCampaignNotice(''); setObservations([]);
+    setSelection(emptySelection);
+    setToken(null); setProjects([]);
+    setExperiments([]); setCampaigns([]);
+    setCampaignDetail(null); setCampaignNotice(''); setObservations([]);
     setMoreExperiments(false); setMoreCampaigns(false); setMoreObservations(false);
   }, []);
   const fail = useCallback((cause: unknown) => {
@@ -147,13 +147,24 @@ export default function ResearchWorkspace() {
     return () => controller.abort();
   }, [attempt, fail, reset]);
 
+  function choose(field: keyof ResearchSelection, value: string) {
+    setSelection(current => selectResearchRecord(current, field, value));
+    setNotice('');
+    setCampaignDetail(null);
+    if (field === 'projectKey') {
+      setExperiments([]);
+      setMoreExperiments(false);
+    }
+    if (field !== 'campaignId') {
+      setCampaigns([]); setObservations([]); setCampaignNotice('');
+      setMoreCampaigns(false); setMoreObservations(false);
+    }
+  }
+
   const selectedProject = projects.find(p => projectKey === p.instance_id + '/' + p.id);
   const selectedExperiment = experiments.find(e => e.id === experimentId);
 
   useEffect(() => {
-    setExperiments([]); setExperimentId(''); setCampaigns([]);
-    setObservations([]); setCampaignDetail(null); setCampaignId(''); setCampaignNotice('');
-    setMoreExperiments(false); setMoreCampaigns(false); setMoreObservations(false);
     if (!token || !selectedProject) return;
     const controller = new AbortController();
     void (async () => {
@@ -167,11 +178,9 @@ export default function ResearchWorkspace() {
       } catch (cause) { if (!controller.signal.aborted) fail(cause); }
     })();
     return () => controller.abort();
-  }, [token, projectKey, fail]); // Project membership is always checked server-side.
+  }, [token, selectedProject, fail]); // Project membership is always checked server-side.
 
   useEffect(() => {
-    setCampaigns([]); setObservations([]); setCampaignDetail(null); setCampaignId(''); setCampaignNotice('');
-    setMoreCampaigns(false); setMoreObservations(false);
     if (!token || !selectedProject || !selectedExperiment) return;
     const controller = new AbortController();
     void (async () => {
@@ -203,10 +212,9 @@ export default function ResearchWorkspace() {
       } catch (cause) { if (!controller.signal.aborted) fail(cause); }
     })();
     return () => controller.abort();
-  }, [token, projectKey, experimentId, fail]);
+  }, [token, selectedProject, selectedExperiment, fail]);
 
   useEffect(() => {
-    setCampaignDetail(null);
     if (!token || !selectedProject || !selectedExperiment || !campaignId) return;
     const controller = new AbortController();
     void (async () => {
@@ -217,7 +225,7 @@ export default function ResearchWorkspace() {
       } catch (cause) { if (!controller.signal.aborted) fail(cause); }
     })();
     return () => controller.abort();
-  }, [token, projectKey, experimentId, campaignId, fail]);
+  }, [token, selectedProject, selectedExperiment, campaignId, fail]);
 
   const loadMore = async (section: 'experiments' | 'campaigns' | 'observations') => {
     if (!token || !selectedProject) return;
@@ -292,7 +300,7 @@ export default function ResearchWorkspace() {
     {view === 'ready' && <>
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <label htmlFor="research-project" className="block text-sm font-semibold">Authorized project</label>
-        <select id="research-project" value={projectKey} onChange={e => setProjectKey(e.target.value)}
+        <select id="research-project" value={projectKey} onChange={e => choose('projectKey', e.target.value)}
           className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm">
           <option value="">Select a project</option>
           {projects.map(p => <option key={p.instance_id + '/' + p.id} value={p.instance_id + '/' + p.id}>{p.name || p.id} ({p.domain_id})</option>)}
@@ -303,7 +311,7 @@ export default function ResearchWorkspace() {
       {selectedProject && <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <h3 className="text-lg font-semibold">Experiments</h3>
         <label htmlFor="research-experiment" className="mt-4 block text-sm font-semibold">Choose an experiment</label>
-        <select id="research-experiment" value={experimentId} onChange={e => setExperimentId(e.target.value)}
+        <select id="research-experiment" value={experimentId} onChange={e => choose('experimentId', e.target.value)}
           className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm">
           <option value="">Select an experiment</option>
           {experiments.map(e => <option key={e.id} value={e.id}>{e.label || e.id} — {e.status}</option>)}
@@ -322,7 +330,7 @@ export default function ResearchWorkspace() {
           <h3 className="text-lg font-semibold">Research campaigns</h3>
           <p className="mt-1 text-sm text-slate-600">Inspection only. Campaign creation, start, pause and cancellation are not exposed by this website reader.</p>
           <label htmlFor="research-campaign" className="mt-4 block text-sm font-semibold">Campaign</label>
-          <select id="research-campaign" value={campaignId} onChange={e => setCampaignId(e.target.value)}
+          <select id="research-campaign" value={campaignId} onChange={e => choose('campaignId', e.target.value)}
             className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm">
             <option value="">Select a campaign</option>
             {campaigns.map(c => <option value={c.id} key={c.id}>{c.id} — {c.state} ({c.next_step}/{c.total_steps})</option>)}
