@@ -1,5 +1,6 @@
 'use client';
 
+import { sendResearchMessage, type ResearchAgentChoice } from '@/lib/research-agent-client';
 import Image from 'next/image';
 import type { WorkspaceAction } from '@/lib/workspace-agent';
 import type { WorkbenchActivity } from '@/lib/artifact-agent';
@@ -50,6 +51,7 @@ import {
 
 type Source = { title: string; snippet: string; date: string; url: string };
 type Turn = {
+  researchAgent?: ResearchAgentChoice | 'off';
   role: 'user' | 'assistant';
   text: string;
   imageName?: string;
@@ -166,12 +168,12 @@ export default function IntentClient({
   const [searchDepth, setSearchDepth] = useState<'quick' | 'deep'>('quick');
   const [dataCollectionEnabled, setDataCollectionEnabled] = useState(true);
   const [model, setModel] = useState<'fast' | 'medium' | 'enhanced'>('fast');
-  const [researchAgent, setResearchAgent] = useState<'off' | 'auto' | 'intent_r' | 'bitvision' | 'plm'>('off');
+  const [researchAgent, setResearchAgent] = useState<'off' | ResearchAgentChoice>('off');
   const [availableModes, setAvailableModes] = useState<string[]>([]);
   const [multimodal, setMultimodal] = useState(false);
   const [availabilityChecked, setAvailabilityChecked] = useState(false);
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
-  const enhancedSearch = true;
+  const enhancedSearch = researchAgent === 'off';
   const [enhancedMaxTokens] = useState(1200);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -316,7 +318,7 @@ export default function IntentClient({
     let active = true;
     async function refreshAvailability() {
       try {
-        const response = await fetch(researchAgent === 'off' ? '/api/intent' : '/api/research-agents', {
+        const response = await fetch('/api/intent', {
           cache: 'no-store',
           headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
         });
@@ -475,16 +477,20 @@ export default function IntentClient({
     return () => setWorkspaceAnalytics(null);
   }, [billingReady, privacyReady, effectiveDataCollectionEnabled]);
 
+  const researchMode = researchAgent !== 'off';
+  const canSend = researchMode
+    ? Boolean(accessToken && billingReady && billing.tier !== 'free')
+    : availabilityChecked && availableModes.includes(model);
+
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = message.trim();
-    if (!text || busy || (researchAgent === 'off' && (!availabilityChecked || !availableModes.includes(model)))) return;
-    if (researchAgent !== 'off' && (!accessToken || billing.tier === 'free')) return;
+    if (!text || busy || !canSend) return;
     if (researchAgent !== 'off' && imageAttachment) { setError('Research agents currently support text only. Remove the image attachment.'); return; }
 
     const attachedImage = imageAttachment;
     hasSentRef.current = true;
-    setTurns((current) => [...current, { role: 'user', text, imageName: attachedImage?.name }]);
+    setTurns((current) => [...current, { role: 'user', text, researchAgent, imageName: attachedImage?.name }]);
     setMessage('');
     setImageAttachment(null);
     setError('');
@@ -492,31 +498,33 @@ export default function IntentClient({
 
     try {
       const maxTokens = model === 'enhanced' ? 1200 : model === 'medium' ? 900 : 600;
-      const response = await fetch('/api/intent', {
-        method: 'POST',
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', ...(researchAgent !== 'off' ? { 'Idempotency-Key': crypto.randomUUID() } : {}) } : { 'Content-Type': 'application/json' },
-        body: JSON.stringify(researchAgent === 'off' ? {
-          message: text,
-          workspace_agent: workspaceAgent && billing.tier !== 'free',
-          conversation_context: turns.slice(-12).map(turn => ({ role: turn.role, text: turn.text.slice(0, 1600) })),
-          model,
-          session_id: sessionId,
-          search,
-          search_depth: search ? searchDepth : undefined,
-          max_tokens: maxTokens,
-          data_collection_enabled: billingReady && privacyReady ? effectiveDataCollectionEnabled : false,
-          image_url: attachedImage?.dataUrl,
-        } : { agent: researchAgent, messages: [...turns.slice(-10).map(turn => ({ role: turn.role, content: turn.text.slice(0,4000) })), { role: 'user', content: text }] }),
-      });
+      const response = researchAgent !== 'off'
+        ? await sendResearchMessage(researchAgent, accessToken!, turns, text)
+        : await fetch('/api/intent', {
+          method: 'POST',
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: text,
+            workspace_agent: workspaceAgent && billing.tier !== 'free',
+            conversation_context: turns.slice(-12).map(turn => ({ role: turn.role, text: turn.text.slice(0, 1600) })),
+            model,
+            session_id: sessionId,
+            search,
+            search_depth: search ? searchDepth : undefined,
+            max_tokens: maxTokens,
+            data_collection_enabled: billingReady && privacyReady ? effectiveDataCollectionEnabled : false,
+            image_url: attachedImage?.dataUrl,
+          }),
+        });
 
       const remaining = response.headers.get('X-RateLimit-Remaining');
       const reset = response.headers.get('X-RateLimit-Reset');
-      if (remaining != null && Number.isFinite(Number(remaining))) { const n=Number(remaining); setQuotaRemaining(n); if(accessToken&&billing.tier==='free'&&n<=5){const key='gic-upgrade-prompt-dismissed';const last=Number(localStorage.getItem(key)||0);if(Date.now()-last>3*24*60*60*1000)setUpgradeNotice(true);}}
-      if (reset) setQuotaResetAt(reset);
+      if (!researchMode && remaining != null && Number.isFinite(Number(remaining))) { const n=Number(remaining); setQuotaRemaining(n); if(accessToken&&billing.tier==='free'&&n<=5){const key='gic-upgrade-prompt-dismissed';const last=Number(localStorage.getItem(key)||0);if(Date.now()-last>3*24*60*60*1000)setUpgradeNotice(true);}}
+      if (!researchMode && reset) setQuotaResetAt(reset);
 
       const data = await response.json();
       if (!response.ok) {
-        if (response.status === 429) setQuotaRemaining(0);
+        if (!researchMode && response.status === 429) setQuotaRemaining(0);
         if (data.auth_required && onRequireAuth) onRequireAuth();
         throw new Error(data.error || 'Request failed.');
       }
@@ -532,6 +540,7 @@ export default function IntentClient({
         {
           role: 'assistant',
           text: answer.answer,
+          researchAgent,
           feedbackId: crypto.randomUUID(),
           mode: answer.mode === 'enhanced' || answer.mode === 'medium' ? answer.mode : 'fast',
           sources: enrichedSources,
@@ -1135,7 +1144,7 @@ export default function IntentClient({
                   {accessToken && billing.tier !== 'free' && (
                     <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3">
                       <label htmlFor="gic-research-agent" className="block text-xs font-semibold text-slate-700">GIC Research Agent</label>
-                      <select id="gic-research-agent" value={researchAgent} disabled={busy} onChange={event => { setResearchAgent(event.target.value as typeof researchAgent); setSearch(false); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
+                      <select id="gic-research-agent" value={researchAgent} disabled={busy} onChange={event => { setResearchAgent(event.target.value as typeof researchAgent); setSearch(false); setWorkspaceAgent(false); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
                         <option value="off">LooseMouth standard</option><option value="auto">INTENT-R automatic router</option><option value="intent_r">INTENT-R Research · Gemini</option><option value="bitvision">BitVision Research · Gemini</option><option value="plm">PLM Infrastructure · Gemini</option>
                       </select>
                       <p className="mt-2 text-xs text-slate-500">Research agents use third-party AI providers. Text only; separate hourly workbench quota applies. Web search and image generation are not available in this mode.</p>
@@ -1167,7 +1176,7 @@ export default function IntentClient({
                         />
                       </label>
 
-                      {search && (
+                      {!researchMode && search && (
                         <div className="mt-2 grid grid-cols-2 gap-2" role="group" aria-label="Web research depth">
                           <button
                             type="button"
@@ -1316,7 +1325,7 @@ export default function IntentClient({
               aria-relevant="additions text"
               className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6 lg:px-8"
             >
-              {!availabilityChecked && turns.length === 0 && (
+              {!researchMode && !availabilityChecked && turns.length === 0 && (
                 <div className="mx-auto flex min-h-32 max-w-3xl flex-col justify-center">
                   <BrandLoader
                     label={`Connecting to LooseMouth ${model.charAt(0).toUpperCase() + model.slice(1)}…`}
@@ -1325,7 +1334,7 @@ export default function IntentClient({
                 </div>
               )}
 
-              {availabilityChecked && availableModes.length === 0 && turns.length === 0 && (
+              {!researchMode && availabilityChecked && availableModes.length === 0 && turns.length === 0 && (
                 <div role="status" className="mx-auto max-w-3xl rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950">
                   <h2 className="text-xl font-semibold">LooseMouth is temporarily unavailable.</h2>
                   <p className="mt-2 text-sm leading-6">The workspace cannot reach an available model right now. Try again in a moment; we also check automatically every 30 seconds.</p>
@@ -1333,7 +1342,7 @@ export default function IntentClient({
                 </div>
               )}
 
-              {availabilityChecked && availableModes.length > 0 && turns.length === 0 && (
+              {!researchMode && availabilityChecked && availableModes.length > 0 && turns.length === 0 && (
                 <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center py-8 sm:py-10">
                   <div className="mb-4 flex items-center gap-3">
                     <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-200 bg-blue-50">
@@ -1602,6 +1611,12 @@ export default function IntentClient({
                       </button>
                     </div>
                   )}
+                  {researchMode && (
+                    <div role="status" className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-slate-700">
+                      <span>Research · {researchAgent} · Gemini receives your message and up to five recent exchanges with this agent.</span>
+                      <button type="button" disabled={busy} className="shrink-0 underline" onClick={() => setResearchAgent('off')}>Use standard chat</button>
+                    </div>
+                  )}
                   <textarea
                     ref={textareaRef}
                     id="intent-message"
@@ -1612,7 +1627,7 @@ export default function IntentClient({
                     rows={1}
                     disabled={busy}
                     className="block max-h-[120px] min-h-10 w-full resize-none overflow-y-auto bg-transparent px-2 py-2 text-base leading-6 text-slate-950 outline-none placeholder:text-slate-500 disabled:opacity-60"
-                    placeholder="Message LooseMouth…"
+                    placeholder={researchMode ? "Message research agent…" : "Message LooseMouth…"}
                   />
 
                   <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-1 pt-1">
@@ -1620,9 +1635,9 @@ export default function IntentClient({
                       <button
                         type="button"
                         onClick={() => imageInputRef.current?.click()}
-                        disabled={busy || !multimodal}
+                        disabled={busy || researchMode || !multimodal}
                         className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-50 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40"
-                        title={multimodal ? 'Attach an image' : 'Vision model is currently unavailable'}
+                        title={researchMode ? 'Research agents support text only' : multimodal ? 'Attach an image' : 'Vision model is currently unavailable'}
                         aria-label="Attach image"
                       >
                         <ImagePlus size={16} />
@@ -1656,9 +1671,9 @@ export default function IntentClient({
                         </label>
                       )}
 
-                      {billing.tier !== 'free' && <label title="Let the Groq-powered agent read this chat and open a report or applet brief. You review, build and save in the workbench." className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" aria-label="Workspace agent" checked={workspaceAgent} disabled={busy} onChange={(event) => { setWorkspaceAgent(event.target.checked); if (event.target.checked) { setSearch(false); setImageAttachment(null); } }} className="h-4 w-4 accent-blue-600"/>Agent</label>}
+                      {!researchMode && billing.tier !== 'free' && <label title="Let the Groq-powered agent read this chat and open a report or applet brief. You review, build and save in the workbench." className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" aria-label="Workspace agent" checked={workspaceAgent} disabled={busy} onChange={(event) => { setWorkspaceAgent(event.target.checked); if (event.target.checked) { setSearch(false); setImageAttachment(null); } }} className="h-4 w-4 accent-blue-600"/>Agent</label>}
 
-                      {search && (
+                      {!researchMode && search && (
                         <div className="hidden rounded-lg border border-slate-200 bg-slate-50 p-1 sm:inline-flex" role="group" aria-label="Web research depth">
                           <button
                             type="button"
@@ -1688,7 +1703,8 @@ export default function IntentClient({
 
                     <button
                       type="submit"
-                      disabled={busy || !message.trim() || !availabilityChecked || !availableModes.includes(model)}
+                      aria-label="Send message"
+                      disabled={busy || !message.trim() || !canSend}
                       className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:gap-2 sm:px-4"
                     >
                       <span className="hidden sm:inline">Send</span><ArrowUp size={17} />
