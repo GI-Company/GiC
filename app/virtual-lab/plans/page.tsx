@@ -1,12 +1,13 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import MarketingShell from '@/components/landing/MarketingShell';
 import VirtualLabPlans from '@/components/virtual-lab/VirtualLabPlans';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = labMetadata({
   title: 'VirtualLab Subscriptions',
   description: 'Two VirtualLab-specific subscription options for research workflows, independent from LooseMouth.',
   alternates: { canonical: '/virtual-lab/plans' },
-};
+});
 
 export default function PlansPage() {
   return <MarketingShell><section className="mx-auto max-w-6xl px-4 py-12 sm:px-6">

@@ -1,7 +1,8 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import MarketingShell from '@/components/landing/MarketingShell';
-export const metadata:Metadata={title:'VirtualLab Free Demonstration Terms',description:'Use terms and experimental limitations for VirtualLab Free public simulation and MCP tools.',alternates:{canonical:'/virtual-lab/terms'}};
+export const metadata: Metadata = labMetadata({title:'VirtualLab Free Demonstration Terms',description:'Use terms and experimental limitations for VirtualLab Free public simulation and MCP tools.',alternates:{canonical:'/virtual-lab/terms'}});
 export default function TermsPage(){return <MarketingShell><section className="mx-auto max-w-3xl px-5 py-14">
 <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Global Intent Company / VirtualLab Free</p>
 <h1 className="mt-3 text-4xl font-semibold">Public demonstration terms</h1>

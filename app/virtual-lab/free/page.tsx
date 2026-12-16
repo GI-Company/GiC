@@ -1,13 +1,14 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import MarketingShell from '@/components/landing/MarketingShell';
 import VirtualLabFreeWorkbench from '@/components/virtual-lab/VirtualLabFreeWorkbench';
 
-export const metadata:Metadata={
+export const metadata: Metadata = labMetadata({
   title:'VirtualLab Free — Browser Research Demo',
   description:'Try a free, browser-only scientific parameter sweep with visible assumptions, simulated results, a checksum and downloadable evidence. No account or payment required.',
   alternates:{canonical:'/virtual-lab/free'},
-};
+});
 export default function FreeLabPage(){
   return <MarketingShell><section className="mx-auto max-w-7xl px-4 py-11 sm:px-6 lg:px-8">
     <Link href="/virtual-lab" className="text-sm font-semibold text-blue-700">← VirtualLab home</Link>

@@ -1,9 +1,10 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import MarketingShell from '@/components/landing/MarketingShell';
 import BetaFeedbackForm from '@/components/virtual-lab/BetaFeedbackForm';
 
-export const metadata:Metadata={title:'VirtualLab Desktop Beta',description:'Download verified VirtualLab macOS beta releases and submit development feedback.',alternates:{canonical:'/virtual-lab/beta'}};
+export const metadata: Metadata = labMetadata({title:'VirtualLab Desktop Beta',description:'Download verified VirtualLab macOS beta releases and submit development feedback.',alternates:{canonical:'/virtual-lab/beta'}});
 export const dynamic='force-dynamic';
 function release(){
   const raw=process.env.VLAB_BETA_DMG_URL||'';

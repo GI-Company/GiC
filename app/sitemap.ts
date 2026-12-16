@@ -25,6 +25,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/virtual-lab',
     '/virtual-lab/bitvision-cell',
     '/virtual-lab/demo',
+    '/virtual-lab/free',
+    '/virtual-lab/plans',
+    '/virtual-lab/beta',
+    '/virtual-lab/privacy',
+    '/virtual-lab/support',
+    '/virtual-lab/terms',
   ];
 
   const projectRoutes = RESEARCH_NODES.map((node) => {
