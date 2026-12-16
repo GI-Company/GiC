@@ -12,14 +12,18 @@ export function priceFor(plan:VirtualLabPlan) {
   if(VLAB_PLANS.researcher.priceId===VLAB_PLANS.laboratory.priceId)return null;
   return id;
 }
+export type StripeRecurrence = {interval?:string;interval_count?:number;usage_type?:string};
+export function isMonthlyLicensed(recurring?:StripeRecurrence|null){
+  return recurring?.interval==='month'&&recurring.interval_count===1&&recurring.usage_type==='licensed';
+}
 export async function stripePrice(plan:VirtualLabPlan){
   const id=priceFor(plan),key=process.env.STRIPE_SECRET_KEY;
   if(!id||!key)return null;
   try {
     const response=await fetch('https://api.stripe.com/v1/prices/'+encodeURIComponent(id),{headers:{Authorization:'Bearer '+key},cache:'no-store',signal:AbortSignal.timeout(7000)});
     if(!response.ok)return null;
-    const price=await response.json() as {id:string;active?:boolean;currency?:string;unit_amount?:number;recurring?:{interval?:string;interval_count?:number;usage_type?:string}};
-    if(price.id!==id||!price.active||price.recurring?.interval!=='month'||price.recurring.interval_count!==1||price.recurring?.usage_type!=='licensed'||price.currency!=='usd'||!Number.isSafeInteger(price.unit_amount)||!price.unit_amount||price.unit_amount<1)return null;
+    const price=await response.json() as {id:string;active?:boolean;currency?:string;unit_amount?:number;recurring?:StripeRecurrence};
+    if(price.id!==id||!price.active||!isMonthlyLicensed(price.recurring)||price.currency!=='usd'||!Number.isSafeInteger(price.unit_amount)||!price.unit_amount||price.unit_amount<1)return null;
     return price as typeof price & {unit_amount:number;currency:'usd'};
   }catch{return null;}
 }
