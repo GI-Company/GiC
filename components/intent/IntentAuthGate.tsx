@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { checkoutPlan, pricingForPlan, type CheckoutPlan } from '@/lib/checkout-intent';
+import { checkoutPlan, labReturn, pricingForPlan, type CheckoutPlan } from '@/lib/checkout-intent';
 import { trackConversion } from '@/lib/conversion-events';
 import { setWorkspaceAnalytics } from '@/lib/workspace-privacy';
 import IntentClient from '@/components/intent/IntentClient';
@@ -53,7 +53,7 @@ export default function IntentAuthGate() {
   const [error, setError] = useState('');
   const [showAuth, setShowAuth] = useState(false);
   const [miniRequested, setMiniRequested] = useState(false);
-  const [returnToLab, setReturnToLab] = useState<'' | 'virtual-lab-demo' | 'virtual-lab-research'>('');
+  const [returnToLab, setReturnToLab] = useState<ReturnType<typeof labReturn>>(null);
   const [plan, setPlan] = useState<CheckoutPlan | null>(null);
   const authViewTracked = useRef(false);
 
@@ -61,8 +61,7 @@ export default function IntentAuthGate() {
     const params = new URLSearchParams(window.location.search);
     setMiniRequested(params.get('mini') === '1');
     setPlan(checkoutPlan(params.get('plan')));
-    setReturnToLab(params.get('return_to') === 'virtual-lab-demo' ? 'virtual-lab-demo'
-      : params.get('return_to') === 'virtual-lab-research' ? 'virtual-lab-research' : '');
+    setReturnToLab(labReturn(params.get('return_to')));
     if (params.get('signin') === '1') setShowAuth(true);
     if (params.get('signup') === '1') {
       setMode('signup');
@@ -195,7 +194,7 @@ export default function IntentAuthGate() {
   useEffect(() => {
     if (checked && session?.access_token) {
       if (plan) window.location.replace(pricingForPlan(plan));
-      else if (returnToLab) window.location.replace(returnToLab === 'virtual-lab-research' ? '/virtual-lab/research' : '/virtual-lab/demo');
+      else if (returnToLab) window.location.replace(returnToLab.path);
     }
   }, [checked, session?.access_token, plan, returnToLab]);
 
@@ -205,7 +204,7 @@ export default function IntentAuthGate() {
       ? 'https://www.globalintentcompany.space' : window.location.origin;
     const url = new URL('/intent', origin);
     if (plan) url.searchParams.set('plan', plan);
-    if (returnToLab) url.searchParams.set('return_to', returnToLab);
+    else if (returnToLab) url.searchParams.set('return_to', returnToLab.key);
     return url.toString();
   }
 
@@ -298,6 +297,10 @@ export default function IntentAuthGate() {
     return <main className="min-h-screen bg-white" aria-busy="true" />;
   }
 
+  if (session?.access_token && (plan || returnToLab)) {
+    return <main role="status" className="p-6">Returning to {plan ? 'pricing' : returnToLab?.label}…</main>;
+  }
+
   if (session?.access_token) {
     return (
       <IntentClient
@@ -357,9 +360,9 @@ export default function IntentAuthGate() {
             </div>
           </div>
           <p className="text-sm font-semibold uppercase tracking-[0.14em] text-blue-700">LooseMouth · Research access</p>
-          <h1 className="mt-4 max-w-2xl text-4xl font-semibold tracking-tight text-slate-950 sm:text-5xl">{plan ? `Continue to ${plan === 'paid' ? 'Paid' : 'Enhanced'}` : mode === 'signup' ? 'Create your free account.' : 'Sign in to LooseMouth.'}</h1>
+          <h1 className="mt-4 max-w-2xl text-4xl font-semibold tracking-tight text-slate-950 sm:text-5xl">{plan ? `Continue to ${plan === 'paid' ? 'Paid' : 'Enhanced'}` : returnToLab ? `Continue to ${returnToLab.label}` : mode === 'signup' ? 'Create your free account.' : 'Sign in to LooseMouth.'}</h1>
           <p className="mt-5 max-w-xl text-base leading-7 text-slate-600">
-            {plan ? 'Create an account or sign in to keep your selected plan. You will return to pricing to review the trial and continue to Stripe checkout.' : 'A free account gives you 20 requests per hour and saves your conversations. No payment card is required for Free access.'}
+            {plan ? 'Create an account or sign in to keep your selected plan. You will return to pricing to review the trial and continue to Stripe checkout.' : returnToLab ? 'Sign in or create a GIC account to return to VirtualLab. Signing in does not start a trial or subscription.' : 'A free account gives you 20 requests per hour and saves your conversations. No payment card is required for Free access.'}
           </p>
           <div className="mt-8 border-l border-blue-200 pl-5 text-sm leading-7 text-slate-500">
             <p>Guest access includes 5 messages to try the workspace. A free account includes 20 requests per hour.</p>
