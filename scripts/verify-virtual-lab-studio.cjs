@@ -20,8 +20,8 @@ test('Free can run reference science without elevated privileges', () => {
   assert.equal(studioAvailability('free','overview',false), 'open');
   assert.equal(studioAvailability('free','free',false), 'open');
   assert.equal(studioAvailability('free','desktop',false), 'open');
-  for (const module of studioModules.filter(m => !['overview','free','desktop'].includes(m.id))) {
-    assert.equal(studioAvailability('free',module.id,true), 'upgrade', module.id);
+  for (const studioModule of studioModules.filter(m => !['overview','free','desktop'].includes(m.id))) {
+    assert.equal(studioAvailability('free',studioModule.id,true), 'upgrade', studioModule.id);
   }
 });
 
@@ -101,14 +101,17 @@ test('VirtualLab shares use the canonical page URL and preserve private indexing
 test('sitemap covers every public static lab page and excludes private research', () => {
   const root = path.resolve(__dirname, '..');
   const lab = path.join(root, 'app/virtual-lab');
-  const sitemap = fs.readFileSync(path.join(root, 'app/sitemap.ts'), 'utf8');
+  const urls = load('app/sitemap.ts').default().map(item => item.url);
+  const sitemap = new Set(urls);
+  assert.equal(sitemap.size, urls.length);
+  assert.ok(sitemap.has('https://www.globalintentcompany.space/virtual-lab'));
   for (const entry of fs.readdirSync(lab)) {
     const file = path.join(lab, entry, 'page.tsx');
     if (!fs.existsSync(file) || entry.startsWith('[')) continue;
     const source = fs.readFileSync(file, 'utf8');
     assert.match(source, /labMetadata\(/);
     assert.doesNotMatch(source, /\| Global Intent Company/);
-    assert.equal(sitemap.includes("'/virtual-lab/" + entry + "'"), entry !== 'research', entry);
+    assert.equal(sitemap.has('https://www.globalintentcompany.space/virtual-lab/' + entry), entry !== 'research', entry);
     if (entry === 'research') assert.match(source, /index: false, follow: false/);
   }
 });

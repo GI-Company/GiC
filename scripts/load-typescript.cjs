@@ -12,7 +12,11 @@ module.exports = function load(relative, env = {}, fetch = () => { throw Error('
     const mod = { exports: {} }; cache.set(name, mod);
     const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     vm.runInNewContext(js, { module: mod, exports: mod.exports,
-      require: id => id.startsWith('@/') ? read(id.slice(2) + '.ts') : require(id),
+      require: id => {
+        if (id.startsWith('@/')) return read(id.slice(2) + '.ts');
+        if (id.startsWith('./') && !path.extname(id)) return read(path.join(path.dirname(name), id + '.ts'));
+        return require(id);
+      },
       process: { env }, Request, Response, Headers, URL, AbortSignal, Buffer, fetch,
       crypto: webcrypto, TextEncoder, TextDecoder, ReadableStream, console,
     }, { filename: name });
