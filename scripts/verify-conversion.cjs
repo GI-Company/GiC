@@ -100,3 +100,26 @@ test('tool funnel events strip content and continue respecting paid opt-out', ()
   assert.deepEqual(Object.keys(h.events[0].properties),['tool']);assert.equal(h.events[0].properties.tool,'facts500');
   privacy.setWorkspaceAnalytics(false);events.trackConversion('gic_settings_shared',{tool:'rho'});assert.equal(h.events.length,1);
 });
+
+test('VirtualLab sign-in returns to the original page without initiating a payment', () => {
+  const h = harness();
+  const { labSignIn, labReturn } = h.load('lib/checkout-intent');
+  const expected = {
+    'virtual-lab-demo': '/virtual-lab/demo',
+    'virtual-lab-research': '/virtual-lab/research',
+    'virtual-lab-beta': '/virtual-lab/beta#feedback',
+    'virtual-lab-plans': '/virtual-lab/plans',
+  };
+  for (const [key, destination] of Object.entries(expected)) {
+    const link = new URL(labSignIn(key), h.window.location.origin);
+    assert.equal(link.pathname, '/intent');
+    assert.equal(link.searchParams.get('signin'), '1');
+    assert.equal(link.searchParams.has('plan'), false);
+    const selection = labReturn(link.searchParams.get('return_to'));
+    assert.equal(selection.key, key);
+    assert.equal(selection.path, destination);
+  }
+  for (const invalid of [null, '', '__proto__', 'constructor', 'toString', '//example.com', 'https://example.com', 'virtual-lab-plans?checkout=success']) {
+    assert.equal(labReturn(invalid), null);
+  }
+});

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { checkoutAccessToken } from '@/lib/checkout-intent';
+import { checkoutAccessToken, labSignIn } from '@/lib/checkout-intent';
 
 type Plan = { id: 'researcher'|'laboratory'; name: string; description: string; price: string|null; proposedPrice?: string; trialDays?: number; available: boolean; features: string[] };
 const features: Record<'researcher'|'laboratory',string[]> = {
@@ -19,7 +19,7 @@ export default function VirtualLabPlans() {
     setBusy(tier);setError('');
     try {
       const token=await checkoutAccessToken();
-      if(!token){setError('Sign in to your GIC account first, then return to this page.');return;}
+      if(!token){setError('Sign in to return here and review your plan.');return;}
       const response=await fetch('/api/virtual-lab/billing',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({tier})});
       const body=await response.json();
       if(!response.ok||!body.url)throw new Error(body.error||'Checkout is unavailable.');
@@ -56,7 +56,7 @@ export default function VirtualLabPlans() {
       </section>)}
     </div>
     {subscription&&<div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-sm"><strong>VirtualLab subscription: {subscription}</strong><button type="button" disabled={busy!==null} onClick={()=>void portal()} className="ml-4 rounded-lg border border-emerald-700 px-3 py-2 font-semibold text-emerald-900 disabled:opacity-50">Manage subscription</button></div>}
-    {error&&<p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">{error} <Link href="/intent?signin=1" className="underline">Sign in</Link></p>}
+    {error&&<p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">{error} <Link href={labSignIn('virtual-lab-plans')} className="underline">Sign in</Link></p>}
     <p className="text-sm text-slate-600">Trial eligibility is checked at checkout. A payment method is required for paid subscriptions. Trials convert to recurring monthly billing unless cancelled before the trial ends; taxes may apply. Existing GIC plans remain unchanged. Beta features are experimental, and payment does not establish scientific validation or a service-level agreement.</p>
   </div>;
 }
