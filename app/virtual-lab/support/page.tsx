@@ -1,8 +1,9 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import MarketingShell from '@/components/landing/MarketingShell';
 
-export const metadata: Metadata={title:'VirtualLab Free Support',description:'Support and troubleshooting for the VirtualLab public reference demo and ChatGPT MCP integration.',alternates:{canonical:'/virtual-lab/support'}};
+export const metadata: Metadata = labMetadata({title:'VirtualLab Free Support',description:'Support and troubleshooting for the VirtualLab public reference demo and ChatGPT MCP integration.',alternates:{canonical:'/virtual-lab/support'}});
 export default function SupportPage(){return <MarketingShell><section className="mx-auto max-w-3xl px-5 py-14">
 <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">VirtualLab Free</p>
 <h1 className="mt-3 text-4xl font-semibold">Support</h1>

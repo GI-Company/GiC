@@ -1,7 +1,8 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import MarketingShell from '@/components/landing/MarketingShell';
-export const metadata: Metadata={title:'VirtualLab Free Privacy Notice',description:'Scope and privacy practices for the public VirtualLab Free browser and fixed-reference MCP demonstrations.',alternates:{canonical:'/virtual-lab/privacy'}};
+export const metadata: Metadata = labMetadata({title:'VirtualLab Free Privacy Notice',description:'Scope and privacy practices for the public VirtualLab Free browser and fixed-reference MCP demonstrations.',alternates:{canonical:'/virtual-lab/privacy'}});
 export default function PrivacyPage(){return <MarketingShell><section className="mx-auto max-w-3xl px-5 py-14">
 <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Global Intent Company / VirtualLab Free</p>
 <h1 className="mt-3 text-4xl font-semibold">Privacy notice</h1>

@@ -1,12 +1,13 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import BitVisionCellEmbed from '@/components/virtual-lab/BitVisionCellEmbed';
 
-export const metadata: Metadata = {
-  title: 'BitVision-Cell Live Inference | Global Intent Company',
+export const metadata: Metadata = labMetadata({
+  title: 'BitVision-Cell Live Inference',
   description: 'Run BitVision-Cell v0.2 checkpoint 500 in your browser and inspect its complete measurement dashboard, policy actions, and episode trajectory.',
   alternates: { canonical: '/virtual-lab/bitvision-cell' },
-};
+});
 
 export default function BitVisionCellPage() {
   return (

@@ -1,13 +1,14 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import MarketingShell from '@/components/landing/MarketingShell';
 import ResearchWorkspace from '@/components/virtual-lab/ResearchWorkspace';
 
-export const metadata: Metadata = {
-  title: 'Private Research Workspace | VirtualLab | Global Intent Company',
+export const metadata: Metadata = labMetadata({
+  title: 'Private Research Workspace | VirtualLab',
   description: 'Authorized research projects, experiments and checksum-verified reports inside the Global Intent Company VirtualLab website.',
   robots: { index: false, follow: false },
   alternates: { canonical: '/virtual-lab/research' },
-};
+});
 
 export default function ResearchWorkspacePage() {
   return <MarketingShell>

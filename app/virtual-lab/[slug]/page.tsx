@@ -1,3 +1,4 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import ProjectDossierPage from '@/components/enterprise/ProjectDossierPage';
@@ -17,11 +18,11 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const nodeId = SLUG_TO_NODE_ID[slug] || slug;
   const node = RESEARCH_NODES.find((item) => item.id === nodeId && item.domain === domain);
   if (!node) return {};
-  return {
+  return labMetadata({
     title: node.name,
     description: node.summary,
     alternates: { canonical: `/virtual-lab/${slug}` },
-  };
+  });
 }
 
 export default async function VirtualLabProjectPage({ params }: { params: Promise<{ slug: string }> }) {

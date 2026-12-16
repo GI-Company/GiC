@@ -20,8 +20,8 @@ test('Free can run reference science without elevated privileges', () => {
   assert.equal(studioAvailability('free','overview',false), 'open');
   assert.equal(studioAvailability('free','free',false), 'open');
   assert.equal(studioAvailability('free','desktop',false), 'open');
-  for (const module of studioModules.filter(m => !['overview','free','desktop'].includes(m.id))) {
-    assert.equal(studioAvailability('free',module.id,true), 'upgrade', module.id);
+  for (const studioModule of studioModules.filter(m => !['overview','free','desktop'].includes(m.id))) {
+    assert.equal(studioAvailability('free',studioModule.id,true), 'upgrade', studioModule.id);
   }
 });
 
@@ -82,4 +82,36 @@ test('research selection clears parent-scoped IDs before requests are constructe
   assert.deepEqual(select('projectKey', 'i/b'), { projectKey: 'i/b', experimentId: '', campaignId: '' });
   assert.deepEqual(select('experimentId', 'y'), { ...initial, experimentId: 'y', campaignId: '' });
   assert.deepEqual(select('campaignId', ''), { ...initial, campaignId: '' });
+});
+
+test('VirtualLab shares use the canonical page URL and preserve private indexing rules', () => {
+  const { labMetadata } = load('lib/virtual-lab-metadata.ts');
+  for (const slug of ['plans', 'sensor-node', 'research']) {
+    const canonical = '/virtual-lab/' + slug;
+    const robots = slug === 'research' ? { index: false, follow: false } : undefined;
+    const page = labMetadata({ title: slug, description: 'Lab page', alternates: { canonical }, robots });
+    assert.equal(page.openGraph.url, canonical);
+    assert.equal(page.openGraph.title, slug);
+    assert.equal(page.twitter.title, slug);
+    assert.equal(page.twitter.description, page.description);
+    assert.deepEqual(page.robots, robots);
+  }
+});
+
+test('sitemap covers every public static lab page and excludes private research', () => {
+  const root = path.resolve(__dirname, '..');
+  const lab = path.join(root, 'app/virtual-lab');
+  const urls = load('app/sitemap.ts').default().map(item => item.url);
+  const sitemap = new Set(urls);
+  assert.equal(sitemap.size, urls.length);
+  assert.ok(sitemap.has('https://www.globalintentcompany.space/virtual-lab'));
+  for (const entry of fs.readdirSync(lab)) {
+    const file = path.join(lab, entry, 'page.tsx');
+    if (!fs.existsSync(file) || entry.startsWith('[')) continue;
+    const source = fs.readFileSync(file, 'utf8');
+    assert.match(source, /labMetadata\(/);
+    assert.doesNotMatch(source, /\| Global Intent Company/);
+    assert.equal(sitemap.has('https://www.globalintentcompany.space/virtual-lab/' + entry), entry !== 'research', entry);
+    if (entry === 'research') assert.match(source, /index: false, follow: false/);
+  }
 });

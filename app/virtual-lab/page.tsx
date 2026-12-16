@@ -1,13 +1,14 @@
+import { labMetadata } from '@/lib/virtual-lab-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import MarketingShell from '@/components/landing/MarketingShell';
 import { Activity, BrainCircuit, Download, FlaskConical, FolderOpen, ShieldCheck } from 'lucide-react';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = labMetadata({
   title: 'VirtualLab Research — Web, Desktop and ChatGPT',
   description: 'VirtualLab scientific workflows: web simulation, reproducible evidence, experimental desktop workstations and forthcoming ChatGPT integration.',
   alternates: { canonical: '/virtual-lab' },
-};
+});
 const modules=[
   {title:'Mass spectrometry',description:'Imported spectra, validation, provenance and reports in the desktop beta.',icon:Activity,status:'Desktop beta'},
   {title:'Scientific simulation',description:'Open the unified light-mode VirtualLab studio: Free numerical demonstrations and subscription-gated biological, optical and mass-spec workbenches.',icon:FlaskConical,status:'Web studio'},
