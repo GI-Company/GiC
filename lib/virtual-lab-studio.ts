@@ -41,10 +41,10 @@ export function studioTierFromEntitlement(tier: unknown): StudioTier {
 
 export function studioAvailability(tier: StudioTier, section: StudioSection,
   privateReaderEnabled: boolean): StudioAvailability {
-  const module = studioModules.find(item => item.id === section);
-  if (!module) return 'service-off';
-  if (tier === 'free' && module.minimum !== 'free') return 'upgrade';
-  if (tier === 'researcher' && module.minimum === 'laboratory') return 'upgrade';
+  const studioModule = studioModules.find(item => item.id === section);
+  if (!studioModule) return 'service-off';
+  if (tier === 'free' && studioModule.minimum !== 'free') return 'upgrade';
+  if (tier === 'researcher' && studioModule.minimum === 'laboratory') return 'upgrade';
   if (section === 'projects' && !privateReaderEnabled) return 'service-off';
   return 'open';
 }

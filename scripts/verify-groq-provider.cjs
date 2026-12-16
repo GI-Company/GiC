@@ -13,11 +13,14 @@ test('maps modes, routes vision separately, and does not send unsupported reason
 });
 
 test('only copies valid provider-returned source links from executed tools and annotations', () => {
+  const privateUrl = new URL('https://example.com');
+  privateUrl.username = 'user';
+  privateUrl.password = crypto.randomUUID();
   const rows = adapter.groqSearchSources({
     content: 'Never promote https://model-written.example to a source.',
     executed_tools: [
       {search_results: {results: [{url:'https://official.example/one'}, {url:'javascript:alert(1)'}]}},
-      {search_results: [{url:'https://official.example/two'}, {url:'https://user:pw@example.com'}]},
+      {search_results: [{url:'https://official.example/two'}, {url:privateUrl.href}]},
     ],
     annotations: [{url_citation:{url:'https://official.example/three'}}],
   });
@@ -33,7 +36,7 @@ const response = msg => Response.json({choices:[{message:msg}]});
 const tool = (id, name, args = {}) => ({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
 function harness({tier = 'free', replies = [], quotaAllowed = true, key = 'fake-preview-key'} = {}) {
   const calls = [];
-  const env = {NEXT_PUBLIC_SUPABASE_URL:'https://supabase.example',SUPABASE_SECRET_KEY:'fake-service',GROQ_API:key};
+  const env = {NEXT_PUBLIC_SUPABASE_URL:'https://supabase.example',SUPABASE_SECRET_KEY:crypto.randomUUID(),GROQ_API:key};
   const fetch = async (input, init) => {
     const url = new URL(input);
     if (url.href === groq) {

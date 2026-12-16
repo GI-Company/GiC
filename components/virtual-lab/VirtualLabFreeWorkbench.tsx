@@ -53,7 +53,7 @@ export default function VirtualLabFreeWorkbench(){
       <label className="mt-4 block text-sm font-medium">Values (comma separated)
         <input value={values} onChange={e=>{invalidate();setValues(e.target.value);}} className="mt-2 w-full rounded-lg border border-slate-300 p-3" aria-describedby="value-hint"/>
       </label>
-      <p id="value-hint" className="mt-1 text-xs text-slate-500">2–5 distinct numbers within the selected parameter's range.</p>
+      <p id="value-hint" className="mt-1 text-xs text-slate-500">2–5 distinct numbers within the selected parameter&apos;s range.</p>
       <label className="mt-4 block text-sm font-medium">Duration in hours
         <input type="number" min={1} max={72} value={duration} onChange={e=>{invalidate();setDuration(Number(e.target.value));}} className="mt-2 w-full rounded-lg border border-slate-300 p-3"/>
       </label>
