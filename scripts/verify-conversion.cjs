@@ -127,7 +127,7 @@ test('VirtualLab sign-in returns to the original page without initiating a payme
 test('VirtualLab monthly plans require exactly one month per Stripe billing interval', async () => {
   const load = require('./load-typescript.cjs');
   const env = {
-    STRIPE_SECRET_KEY: 'fixture',
+    STRIPE_SECRET_KEY: require('node:crypto').randomUUID(),
     VLAB_STRIPE_RESEARCHER_PRICE_ID: 'price_Researcher',
     VLAB_STRIPE_LABORATORY_PRICE_ID: 'price_Laboratory',
   };
