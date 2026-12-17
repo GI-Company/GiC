@@ -386,15 +386,15 @@ test('sign-out from an older tab clears a matching rotation but leaves a differe
 test('restoring a workspace without Web Locks follows only same-account rotations', async () => {
   const h = harness();
   const { workspaceSession, saveBrowserSession } = h.load('lib/browser-session');
-  const previous = { access_token: 'original', refresh_token: 'initial', user: { id: 'first' } };
+  const previous = { access_token: 'original', refresh_token: 'initial', expires_at: Date.now()/1000 + 3600, user: { id: 'first' } };
   await saveBrowserSession(previous);
-  assert.equal(workspaceSession(previous), previous);
+  assert.equal(await workspaceSession(previous), previous);
   const rotated = { ...previous, access_token: 'new', refresh_token: 'next' };
   await saveBrowserSession(rotated);
-  assert.equal(workspaceSession(previous)?.access_token, 'new');
+  assert.equal((await workspaceSession(previous))?.access_token, 'new');
   for (const replacement of [{ ...rotated, user: { id: 'second' } }, { ...previous, user: undefined }, null]) {
     await saveBrowserSession(replacement);
-    assert.equal(workspaceSession(previous), null);
+    assert.equal(await workspaceSession(previous), null);
   }
 });
 
@@ -403,7 +403,28 @@ test('a restored workspace cannot follow a rotation without a verified account m
   const { AUTH_STORAGE_KEY, workspaceSession, saveBrowserSession } = h.load('lib/browser-session');
   const previous = { access_token: 'original', refresh_token: 'initial' };
   await saveBrowserSession({ ...previous, access_token: 'changed' });
-  assert.equal(workspaceSession(previous), null);
+  assert.equal(await workspaceSession(previous), null);
   h.storage.set(AUTH_STORAGE_KEY, '{');
-  assert.throws(() => workspaceSession(previous), /Unable to read/);
+  await assert.rejects(workspaceSession(previous), /Unable to read/);
+});
+
+test('a restored workspace refreshes expired credentials immediately and respects sign-out during renewal', async () => {
+  for (const signOut of [false, true]) {
+    const h = harness();
+    const { workspaceSession, saveBrowserSession } = h.load('lib/browser-session');
+    const previous = { access_token: 'first', refresh_token: 'before', expires_at: 1, user: { id: 'same' } };
+    await saveBrowserSession({ ...previous, access_token: 'expired', refresh_token: 'latest' });
+    let finish;
+    h.fetch = (_, options) => {
+      assert.equal(JSON.parse(options.body).refresh_token, 'latest');
+      return new Promise(resolve => { finish = resolve; });
+    };
+    const restored = workspaceSession(previous);
+    assert.equal(typeof finish, 'function');
+    if (signOut) await saveBrowserSession(null);
+    finish({ ok: true, json: async () => ({ access_token: 'fresh', refresh_token: 'next', expires_in: 3600, user: previous.user }) });
+    const result = await restored;
+    if (signOut) assert.equal(result, null);
+    else assert.equal(result.access_token, 'fresh');
+  }
 });
