@@ -62,7 +62,8 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
         if(active) {
           setToken(null);setTier('free');setState('error');
           setError(cause instanceof Error?cause.message:'Subscription verification is temporarily unavailable.');
-          setWorkspaceAnalytics(false);
+          // Keep analytics paused without overwriting a stored preference during an outage.
+          setWorkspaceAnalytics(null);
         }
       }
     }

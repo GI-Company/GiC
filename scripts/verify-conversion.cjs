@@ -8,8 +8,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 
-function harness() {
-  const storage = new Map();
+function harness(storage = new Map()) {
   const events = [];
   const handlers = new Map();
   const cache = new Map();
@@ -26,7 +25,7 @@ function harness() {
     const exports = {}; cache.set(file, exports);
     const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     vm.runInNewContext(source, {
-      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date, Event,
+      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date, Event, AbortSignal,
       localStorage: { getItem: k => storage.get(k) || null, setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
       fetch: (...args) => h.fetch(...args),
     }, { filename: file });
@@ -192,5 +191,194 @@ test('VirtualLab webhook checks the retrieved subscription before granting acces
       assert.equal(response.status, 200);
       assert.deepEqual(writes.map(row => row.tier), tier ? [tier] : [], JSON.stringify({ plan, status, recurring }));
     }
+  }
+});
+
+function expiredSession() {
+  const h = harness();
+  const { checkoutAccessToken, AUTH_STORAGE_KEY: key } = h.load('lib/checkout-intent');
+  const saved = JSON.stringify({ access_token: 'old', refresh_token: 'fixture', expires_at: 1 });
+  h.storage.set(key, saved);
+  const rotated = { access_token: 'rotated', refresh_token: 'next', expires_in: 3600 };
+  return { h, key, saved, rotated, read: checkoutAccessToken };
+}
+
+test('overlapping research and plan access share one session rotation', async () => {
+  const { h, read, rotated } = expiredSession();
+  let requests = 0;
+  h.fetch = async () => {
+    requests++;
+    return { ok: true, json: async () => rotated };
+  };
+  assert.deepEqual(await Promise.all([read(), read()]), ['rotated', 'rotated']);
+  assert.equal(requests, 1);
+});
+
+test('signing out while a refresh response is parsed cannot restore a session', async () => {
+  const { h, key, read, rotated } = expiredSession();
+  h.fetch = async () => ({ ok: true, json: async () => {
+    h.storage.delete(key);
+    return rotated;
+  } });
+  assert.equal(await read(), null);
+  assert.equal(h.storage.has(key), false);
+});
+
+test('a stale refresh cannot erase, replace or return another sign-in', async () => {
+  for (const status of [200, 400, 401]) {
+    const { h, key, read, rotated } = expiredSession();
+    const newer = JSON.stringify({ access_token: 'newer', expires_at: Date.now() / 1000 + 3600 });
+    h.fetch = async () => {
+      h.storage.set(key, newer);
+      return { ok: status === 200, status, json: async () => rotated };
+    };
+    assert.equal(await read(), null);
+    assert.equal(h.storage.get(key), newer);
+    assert.equal(await read(), 'newer');
+  }
+});
+
+test('after a temporary refresh failure a later request can recover', async () => {
+  const { h, key, read, saved, rotated } = expiredSession();
+  h.fetch = async () => ({ ok: false, status: 503 });
+  await assert.rejects(read(), /try again/);
+  assert.equal(h.storage.get(key), saved);
+  h.fetch = async () => ({ ok: true, json: async () => rotated });
+  assert.equal(await read(), 'rotated');
+});
+
+test('a scheduled refresh cannot act on a different stored session', async () => {
+  const { h, key, saved } = expiredSession();
+  const { browserSession } = h.load('lib/browser-session');
+  const current = JSON.stringify({ access_token: 'replacement', refresh_token: 'other', expires_at: 1 });
+  h.storage.set(key, current);
+  let requests = 0;
+  h.fetch = async () => { requests++; return { ok: false, status: 401 }; };
+  assert.equal(await browserSession(JSON.parse(saved)), null);
+  assert.equal(requests, 0);
+  assert.equal(h.storage.get(key), current);
+});
+
+test('an earlier session cannot consume or cancel a newer pending refresh', async () => {
+  const { h, key, read, rotated } = expiredSession();
+  const pending = [];
+  h.fetch = () => new Promise(resolve => pending.push(resolve));
+  const first = read();
+  h.storage.set(key, JSON.stringify({ access_token: 'replacement', refresh_token: 'other', expires_at: 1 }));
+  const second = read();
+  assert.equal(pending.length, 2);
+  pending[0]({ ok: false, status: 401 });
+  assert.equal(await first, null);
+  const third = read();
+  assert.equal(pending.length, 2);
+  pending[1]({ ok: true, json: async () => rotated });
+  assert.deepEqual(await Promise.all([second, third]), ['rotated', 'rotated']);
+});
+
+function twoTabs() {
+  const storage = new Map(), locks = new Map();
+  const manager = {
+    request(name, work) {
+      const result = (locks.get(name) || Promise.resolve()).then(work);
+      locks.set(name, result.catch(() => {}));
+      return result;
+    },
+  };
+  return [1, 2].map(() => {
+    const h = harness(storage);
+    h.window.navigator = { locks: manager };
+    return { h, ...h.load('lib/browser-session') };
+  });
+}
+
+test('two tabs serialize rotation and a stale timer reuses the newer same-account session', async () => {
+  const [a, b] = twoTabs();
+  const prior = { access_token: 'before', refresh_token: 'prior', expires_at: 1, user: { id: 'same' } };
+  const next = { access_token: 'after', refresh_token: 'rotated', expires_in: 3600, user: prior.user };
+  await a.saveBrowserSession(prior);
+  let requests = 0;
+  a.h.fetch = b.h.fetch = async () => {
+    requests++;
+    return { ok: true, json: async () => next };
+  };
+  const sessions = await Promise.all([a.browserSession(), b.browserSession()]);
+  assert.deepEqual(sessions.map(s => s?.access_token), ['after', 'after']);
+  assert.equal((await b.browserSession(prior))?.access_token, 'after');
+  assert.equal(requests, 1);
+});
+
+test('another tab can sign out or change accounts before a pending rotation commits', async () => {
+  for (const status of [200, 401]) {
+    for (const replacement of [null, { access_token: 'other-user', expires_at: Date.now() / 1000 + 3600, user: { id: 'other' } }]) {
+      const [a, b] = twoTabs();
+      const user = { id: 'first' };
+      await a.saveBrowserSession({ access_token: 'old', refresh_token: 'prior', expires_at: 1, user });
+      a.h.fetch = async () => {
+        await b.saveBrowserSession(replacement);
+        return { ok: status === 200, status, json: async () => ({ access_token: 'after', refresh_token: 'rotated', user }) };
+      };
+      assert.equal(await a.browserSession(), null);
+      assert.equal((await b.browserSession())?.access_token, replacement?.access_token);
+    }
+  }
+});
+
+test('an aborted refresh releases the pending request and preserves the previous session', async () => {
+  const { h, key, read, saved, rotated } = expiredSession();
+  h.fetch = async (_, options) => {
+    assert.ok(options.signal instanceof AbortSignal);
+    throw new DOMException('Timed out', 'TimeoutError');
+  };
+  await assert.rejects(read(), { name: 'TimeoutError' });
+  assert.equal(h.storage.get(key), saved);
+  h.fetch = async () => ({ ok: true, json: async () => rotated });
+  assert.equal(await read(), 'rotated');
+});
+
+test('blocked storage and malformed session data surface a safe recovery error', async () => {
+  const bad = harness();
+  const { AUTH_STORAGE_KEY, browserSession } = bad.load('lib/browser-session');
+  for (const raw of ['not json', '{}', 'null']) {
+    bad.storage.set(AUTH_STORAGE_KEY, raw);
+    await assert.rejects(browserSession(), /^Error: Unable to read your saved session/);
+  }
+  bad.storage.get = () => { throw Error('blocked'); };
+  await assert.rejects(browserSession(), /Unable to read your saved session/);
+});
+
+test('a suspended timer renews the latest same-account credentials when those too are expiring', async () => {
+  const [a, b] = twoTabs();
+  const user = { id: 'same' };
+  const prior = { access_token: 'before', refresh_token: 'prior', expires_at: 1, user };
+  await b.saveBrowserSession({ access_token: 'intermediate', refresh_token: 'latest', expires_at: Date.now() / 1000 + 30, user });
+  let requests = 0;
+  a.h.fetch = async (_, options) => {
+    requests++;
+    assert.equal(JSON.parse(options.body).refresh_token, 'latest');
+    return { ok: true, json: async () => ({ access_token: 'renewed', refresh_token: 'after', expires_in: 3600, user }) };
+  };
+  assert.equal((await a.browserSession(prior))?.access_token, 'renewed');
+  assert.equal(requests, 1);
+  assert.equal((await b.browserSession())?.access_token, 'renewed');
+});
+
+test('an old timer stops after sign-out even if its own access token has time left', async () => {
+  const [a, b] = twoTabs();
+  const prior = { access_token: 'before', refresh_token: 'prior', expires_at: Date.now() / 1000 + 30, user: { id: 'first' } };
+  await a.saveBrowserSession(prior);
+  await b.saveBrowserSession(null);
+  assert.equal(await a.browserSession(prior), null);
+  assert.equal(a.h.storage.has(a.AUTH_STORAGE_KEY), false);
+});
+
+test('sign-out from an older tab clears a matching rotation but leaves a different account alone', async () => {
+  const [a, b] = twoTabs();
+  const prior = { access_token: 'before', refresh_token: 'prior', user: { id: 'first' } };
+  for (const id of ['second', 'first']) {
+    const current = { access_token: 'after', refresh_token: 'rotated', user: { id } };
+    await b.saveBrowserSession(current);
+    await a.clearBrowserSession(prior);
+    if (id === 'second') assert.equal(b.h.storage.get(b.AUTH_STORAGE_KEY), JSON.stringify(current));
+    else assert.equal(b.h.storage.has(b.AUTH_STORAGE_KEY), false);
   }
 });
