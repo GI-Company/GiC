@@ -192,6 +192,7 @@ export default function IntentClient({
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuCloseRef = useRef<HTMLButtonElement>(null);
+  const desktopTitleRef = useRef<HTMLHeadingElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [feedbackDraft, setFeedbackDraft] = useState<{ key: string; reason: string; comment: string } | null>(null);
@@ -215,17 +216,20 @@ export default function IntentClient({
   const mountMobileMenu = useCallback((dialog: HTMLDialogElement | null) => {
     if (!dialog) return;
     const desktop = window.matchMedia('(min-width: 64rem)'); // Tailwind lg
-    if (desktop.matches) {
+    const closeOnDesktop = () => {
+      // The mobile opener is now hidden. Release inertness before focusing the workspace.
+      dialog.close();
+      desktopTitleRef.current?.focus({ preventScroll: true });
       setMobileMenuOpen(false);
+    };
+    if (desktop.matches) {
+      closeOnDesktop();
       return;
     }
-    const closeOnDesktop = () => {
-      if (desktop.matches) setMobileMenuOpen(false);
-    };
     dialog.showModal();
     // On short screens the scroll container can receive initial focus instead.
     mobileMenuCloseRef.current?.focus({ preventScroll: true });
-    desktop.addEventListener('change', closeOnDesktop);
+    desktop.addEventListener('change', closeOnDesktop, { once: true });
     return () => {
       desktop.removeEventListener('change', closeOnDesktop);
       dialog.close();
@@ -1325,7 +1329,7 @@ export default function IntentClient({
                   </button>
                 )}
                 <Image src="/images/loosemouth-model-logo.png" alt="LooseMouth model logo" width={1456} height={1080} priority sizes="40px" className="h-8 w-10 shrink-0 object-contain" />
-                <h1 className="text-lg font-semibold tracking-tight text-slate-950">LooseMouth</h1>
+                <h1 ref={desktopTitleRef} tabIndex={-1} className="text-lg font-semibold tracking-tight text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">LooseMouth</h1>
                 <span className="hidden rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 xl:inline">
                   {billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : accessToken ? 'Free' : 'Guest'}
                 </span>

@@ -35,9 +35,11 @@ def check(browser, width, height):
     expect(close).to_be_focused()
     for key in ('Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab'):
         page.keyboard.press(key)
-        # Native dialogs may temporarily move focus to the browser chrome.
-        if not menu.evaluate('(el) => document.activeElement === document.body || el.contains(document.activeElement)'):
-            raise AssertionError('Keyboard focus reached a covered control')
+        # When Tab moves into browser chrome, the next Tab must re-enter the dialog.
+        if not page.evaluate('document.hasFocus()'):
+            page.keyboard.press(key)
+        if not menu.evaluate('(el) => document.hasFocus() && el.contains(document.activeElement)'):
+            raise AssertionError('Keyboard focus escaped the dialog')
     page.keyboard.press('Escape')
     check_closed()
 
@@ -58,6 +60,7 @@ def check(browser, width, height):
     page.set_viewport_size({'width': 1024, 'height': 768})
     expect(menu).to_be_hidden()
     expect(page.get_by_role('complementary', name='Workspace sidebar')).to_be_visible()
+    expect(page.get_by_role('heading', name='LooseMouth', exact=True, level=1)).to_be_focused()
     composer.focus()
     expect(composer).to_be_focused()
     page.set_viewport_size(mobile)
