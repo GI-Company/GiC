@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { NextRequest, NextResponse } from 'next/server';
 import { user, entitlement, consumeWorkbenchQuota, WORKBENCH_LIMIT } from '@/lib/workbench-access';
 import { runArtifactAgent } from '@/lib/artifact-agent';
@@ -92,8 +93,8 @@ export async function POST(req: NextRequest) {
   if (!tier) return NextResponse.json({ error: 'Subscription access could not be verified. Try again shortly.' }, { status: 503 });
   if(tier==='free') return NextResponse.json({error:'LooseMouth Workbench requires a Paid or Enhanced account.',upgrade_required:true},{status:403});
   const quota = await consumeWorkbenchQuota(me.id);
-  if (!quota.configured) {
-    return NextResponse.json({ error: 'Workbench access is being configured. Please try again shortly.' }, { status: 503 });
+  if (!quota) {
+    return NextResponse.json({ error: QUOTA_UNAVAILABLE }, { status: 503 });
   }
   if (!quota.allowed) {
     const response = NextResponse.json(

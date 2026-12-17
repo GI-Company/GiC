@@ -1,3 +1,4 @@
+import { consumeQuota, QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -12,31 +13,6 @@ export const runtime = 'nodejs';
 
 const jsonHeaders = { 'Cache-Control': 'no-store' };
 type LooseMouthMode = HostedMode;
-
-async function consumeQuota(actorKey: string, limit: number, windowSeconds: number) {
-  const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!SUPABASE_URL || !secret) return null;
-  try {
-    const response = await fetch(new URL('/rest/v1/rpc/consume_inference_quota', SUPABASE_URL), {
-      method: 'POST',
-      headers: { apikey: secret, Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_actor_key: actorKey, p_limit: limit, p_window_seconds: windowSeconds }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return null;
-    const data: unknown = await response.json();
-    // The RPC returns one decision. Only an explicit denial means the limit was reached.
-    if (!Array.isArray(data) || data.length !== 1 || !data[0] || typeof data[0] !== 'object') return null;
-    const { allowed, remaining, reset_at: resetAt } = data[0] as Record<string, unknown>;
-    if (typeof allowed !== 'boolean' || typeof remaining !== 'number' || !Number.isInteger(remaining)) return null;
-    if (remaining < 0 || remaining >= limit || (!allowed && remaining !== 0)) return null;
-    if (typeof resetAt !== 'string' || !Number.isFinite(Date.parse(resetAt)) || /[\r\n]/.test(resetAt)) return null;
-    return { allowed, remaining, resetAt };
-  } catch {
-    return null;
-  }
-}
 
 function error(message: string, status: number, extra?: Record<string, unknown>) {
   return NextResponse.json({ error: message, ...extra }, { status, headers: jsonHeaders });
@@ -176,7 +152,7 @@ export async function POST(request: NextRequest) {
   const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
   const quota = await consumeQuota(actor, quotaLimit, quotaWindow);
-  if (!quota) return error('We could not verify your usage limit. Please try again shortly.', 503);
+  if (!quota) return error(QUOTA_UNAVAILABLE, 503);
   if (!quota.allowed) {
     const response = error(
       authenticated

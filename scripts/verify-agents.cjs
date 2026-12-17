@@ -68,7 +68,7 @@ function accessHarness(tier='free',status='active',authenticated=true){
   const u=String(url);
   if(u.includes('/auth/v1/user'))return {ok:authenticated,json:async()=>({id:'test-user'})};
   if(u.includes('billing_entitlements'))return {ok:true,json:async()=>[{tier,subscription_status:status}]};
-  if(u.includes('consume_inference_quota')){h.count.quota++;return {ok:true,json:async()=>[{allowed:true,remaining:7}]};}
+  if(u.includes('consume_inference_quota')){h.count.quota++;return {ok:true,json:async()=>[{allowed:true,remaining:7,reset_at:'2030-01-01T00:00:00Z'}]};}
   h.count.provider++;throw Error('Unexpected provider access');
  };return h;
 }
@@ -156,6 +156,6 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  }
  const h=accessHarness('paid'),route=h.load('app/api/virtual-lab/route'),rho=h.load('lib/virtual-lab-rhodopsin');
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:{...rho.RHO_PRESETS.p23h.protocol,clearance:Infinity}}))).status,400);assert.equal(h.count.quota,0);
- const upstream=h.fetch;h.fetch=async(...args)=>String(args[0]).includes('consume_inference_quota')?{ok:true,json:async()=>[{allowed:false,remaining:0}]}:upstream(...args);
+ const upstream=h.fetch;h.fetch=async(...args)=>String(args[0]).includes('consume_inference_quota')?{ok:true,json:async()=>[{allowed:false,remaining:0,reset_at:'2030-01-01T00:00:00Z'}]}:upstream(...args);
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });

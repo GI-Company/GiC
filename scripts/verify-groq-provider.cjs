@@ -208,7 +208,7 @@ for (const authenticated of [false, true]) {
       assert.equal(result.headers.get('cache-control'), 'no-store');
       const body = await result.json();
       assert.equal(body.auth_required, undefined);
-      assert.match(body.error, /try again/i);
+      assert.match(body.error, /may have counted/i);
       assert.equal(calls.length, 0);
     }
   });
@@ -224,3 +224,31 @@ for (const authenticated of [false, true]) {
     assert.equal(calls.length, 0);
   });
 }
+
+test('paid Workbench reports uncertain usage without retrying the quota RPC or invoking Groq', async () => {
+  for (const reply of [() => Response.json({}, {status:503}), () => Response.json([{}])]) {
+    let attempts = 0;
+    const {post, calls} = harness({tier:'paid', quotaReply:() => { attempts++; return reply(); }});
+    const result = await post({prompt:'Draft a report', kind:'report'}, {authenticated:true, artifact:true});
+    assert.equal(result.status, 503);
+    assert.equal(result.headers.get('x-ratelimit-remaining'), null);
+    assert.equal(attempts, 1);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('quota diagnostics log only a fixed category, without request or response details', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  for (const [reason, quotaReply] of [
+    ['authorization', () => new Response('private', {status:403})],
+    ['timeout', () => { throw new DOMException('private', 'TimeoutError'); }],
+    ['malformed', () => new Response('private')],
+    ['network', () => { throw new Error('private'); }],
+    ['upstream', () => new Response('private', {status:503})],
+  ]) {
+    const {post} = harness({quotaReply});
+    assert.equal((await post({message:'private'})).status, 503);
+    assert.deepEqual(Array.from(log.mock.calls.at(-1).arguments), ['inference_quota_unavailable', reason]);
+  }
+  assert.equal(log.mock.callCount(), 5);
+});
