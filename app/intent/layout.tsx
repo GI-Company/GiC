@@ -28,7 +28,7 @@ export const viewport: Viewport = {
 
 export default function IntentLayout({ children }: { children: React.ReactNode }) {
   return (
-    <IntentPwaProvider>
+    <IntentPwaProvider version={process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'local-development'}>
       <link rel="stylesheet" href={`https://pyscript.net/releases/${PYSCRIPT_VERSION}/core.css`} />
       <script type="module" src={`https://pyscript.net/releases/${PYSCRIPT_VERSION}/core.js`} />
 

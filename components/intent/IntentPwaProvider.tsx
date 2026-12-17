@@ -31,7 +31,7 @@ function detectIos() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-export function IntentPwaProvider({ children }: { children: ReactNode }) {
+export function IntentPwaProvider({ children, version }: { children: ReactNode; version: string }) {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
@@ -69,9 +69,30 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
     let interval: number | undefined;
     let currentRegistration: ServiceWorkerRegistration | null = null;
 
+    // An uncontrolled tab can be claimed by a newer build while it is
+    // starting up. Ask the claiming worker itself, without fetching a script.
+    let closeProbe: (() => void) | undefined;
+    const checkClaim = (worker: ServiceWorker) => {
+      const channel = new MessageChannel();
+      const close = () => {
+        window.clearTimeout(timer);
+        channel.port1.close();
+      };
+      const timer = window.setTimeout(close, 5000);
+      closeProbe = close;
+      channel.port1.onmessage = ({ data }) => {
+        close();
+        if (active && controller === worker && typeof data === 'string' && data !== version) {
+          setUpdateAvailable(true);
+        }
+      };
+      worker.postMessage({ type: 'CHAT_VERSION' }, [channel.port2]);
+    };
+
     const onControllerChange = () => {
       const next = navigator.serviceWorker.controller;
       if (controller === next) return;
+      closeProbe?.();
       const previous = controller;
       controller = next;
       const approved = next && next === requestedWorker.current;
@@ -82,7 +103,8 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
       }
       // First installation claims the page. Another tab can also activate an
       // update. Neither event grants permission to discard this tab's draft.
-      setUpdateAvailable(Boolean(previous && next));
+      if (next && !previous) checkClaim(next);
+      else setUpdateAvailable(Boolean(next));
     };
 
     const onVisibility = () => {
@@ -124,12 +146,13 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      closeProbe?.();
       listeners.abort();
       if (interval) window.clearInterval(interval);
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [version]);
 
   const install = useCallback(async () => {
     if (!installPrompt) return;
