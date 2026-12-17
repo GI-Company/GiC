@@ -8,8 +8,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 
-function harness() {
-  const storage = new Map();
+function harness(storage = new Map()) {
   const events = [];
   const handlers = new Map();
   const cache = new Map();
@@ -26,7 +25,7 @@ function harness() {
     const exports = {}; cache.set(file, exports);
     const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     vm.runInNewContext(source, {
-      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date, Event,
+      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date, Event, AbortSignal,
       localStorage: { getItem: k => storage.get(k) || null, setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
       fetch: (...args) => h.fetch(...args),
     }, { filename: file });
@@ -274,4 +273,75 @@ test('an earlier session cannot consume or cancel a newer pending refresh', asyn
   assert.equal(pending.length, 2);
   pending[1]({ ok: true, json: async () => rotated });
   assert.deepEqual(await Promise.all([second, third]), ['rotated', 'rotated']);
+});
+
+function twoTabs() {
+  const storage = new Map(), locks = new Map();
+  const manager = {
+    request(name, work) {
+      const result = (locks.get(name) || Promise.resolve()).then(work);
+      locks.set(name, result.catch(() => {}));
+      return result;
+    },
+  };
+  return [1, 2].map(() => {
+    const h = harness(storage);
+    h.window.navigator = { locks: manager };
+    return { h, ...h.load('lib/browser-session') };
+  });
+}
+
+test('two tabs serialize rotation and a stale timer reuses the newer same-account session', async () => {
+  const [a, b] = twoTabs();
+  const prior = { access_token: 'before', refresh_token: 'prior', expires_at: 1, user: { id: 'same' } };
+  const next = { access_token: 'after', refresh_token: 'rotated', expires_in: 3600, user: prior.user };
+  await a.saveBrowserSession(prior);
+  let requests = 0;
+  a.h.fetch = b.h.fetch = async () => {
+    requests++;
+    return { ok: true, json: async () => next };
+  };
+  const sessions = await Promise.all([a.browserSession(), b.browserSession()]);
+  assert.deepEqual(sessions.map(s => s?.access_token), ['after', 'after']);
+  assert.equal((await b.browserSession(prior))?.access_token, 'after');
+  assert.equal(requests, 1);
+});
+
+test('another tab can sign out or change accounts before a pending rotation commits', async () => {
+  for (const status of [200, 401]) {
+    for (const replacement of [null, { access_token: 'other-user', expires_at: Date.now() / 1000 + 3600, user: { id: 'other' } }]) {
+      const [a, b] = twoTabs();
+      const user = { id: 'first' };
+      await a.saveBrowserSession({ access_token: 'old', refresh_token: 'prior', expires_at: 1, user });
+      a.h.fetch = async () => {
+        await b.saveBrowserSession(replacement);
+        return { ok: status === 200, status, json: async () => ({ access_token: 'after', refresh_token: 'rotated', user }) };
+      };
+      assert.equal(await a.browserSession(), null);
+      assert.equal((await b.browserSession())?.access_token, replacement?.access_token);
+    }
+  }
+});
+
+test('an aborted refresh releases the pending request and preserves the previous session', async () => {
+  const { h, key, read, saved, rotated } = expiredSession();
+  h.fetch = async (_, options) => {
+    assert.ok(options.signal instanceof AbortSignal);
+    throw new DOMException('Timed out', 'TimeoutError');
+  };
+  await assert.rejects(read(), { name: 'TimeoutError' });
+  assert.equal(h.storage.get(key), saved);
+  h.fetch = async () => ({ ok: true, json: async () => rotated });
+  assert.equal(await read(), 'rotated');
+});
+
+test('blocked storage and malformed session data surface a safe recovery error', async () => {
+  const bad = harness();
+  const { AUTH_STORAGE_KEY, browserSession } = bad.load('lib/browser-session');
+  for (const raw of ['not json', '{}', 'null']) {
+    bad.storage.set(AUTH_STORAGE_KEY, raw);
+    await assert.rejects(browserSession(), /^Error: Unable to read your saved session/);
+  }
+  bad.storage.get = () => { throw Error('blocked'); };
+  await assert.rejects(browserSession(), /Unable to read your saved session/);
 });

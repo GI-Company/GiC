@@ -11,7 +11,7 @@ import IntentClient from '@/components/intent/IntentClient';
 import IntentMiniStudio from '@/components/intent/IntentMiniStudio';
 import IntentPwaControls from '@/components/intent/IntentPwaControls';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
-import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, type AuthSession } from '@/lib/browser-session';
+import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, saveBrowserSession, type AuthSession } from '@/lib/browser-session';
 
 const refreshError = 'We could not refresh your session. Reload to retry or sign in again.';
 
@@ -61,10 +61,9 @@ export default function IntentAuthGate() {
     return () => window.removeEventListener('pageshow', resetGoogle);
   }, []);
 
-  const persist = useCallback((next: AuthSession | null) => {
+  const persist = useCallback(async (next: AuthSession) => {
+    await saveBrowserSession(next);
     setSession(next);
-    if (next) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    else localStorage.removeItem(STORAGE_KEY);
   }, []);
 
   useEffect(() => {
@@ -110,7 +109,7 @@ export default function IntentAuthGate() {
             user,
           });
           if (!active) return;
-          persist(oauthSession);
+          await persist(oauthSession);
           clearCallback();
           trackConversion('gic_auth_success', { method: 'google', ...(checkoutPlan(query.get('plan')) ? { plan: checkoutPlan(query.get('plan'))! } : {}) });
           return;
@@ -145,7 +144,7 @@ export default function IntentAuthGate() {
     const timer = window.setTimeout(async () => {
       try {
         const next = await browserSession(session);
-        if (active) setSession(next);
+        if (active) setSession(current => current === session ? next : current);
       } catch {
         if (!active) return;
         setSession(null);
@@ -234,7 +233,7 @@ export default function IntentAuthGate() {
 
       if (data.access_token && data.refresh_token) {
         trackConversion('gic_auth_success', { method: 'email', mode, ...(plan ? { plan } : {}) });
-        persist(normalizeSession(data));
+        await persist(normalizeSession(data));
         setPassword('');
         return;
       }
@@ -257,7 +256,13 @@ export default function IntentAuthGate() {
 
   async function signOut() {
     const token = session?.access_token;
-    persist(null);
+    setSession(null);
+    try {
+      await saveBrowserSession(null);
+    } catch {
+      setShowAuth(true);
+      setError('Could not clear the saved session. Clear site data on this device before leaving.');
+    }
     if (!token) return;
     try {
       await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
