@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -35,6 +35,7 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
+  const requestedWorker = useRef<ServiceWorker | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
   useEffect(() => {
@@ -63,14 +64,25 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
     if (!('serviceWorker' in navigator)) return;
 
     let active = true;
-    let refreshing = false;
+    let controller = navigator.serviceWorker.controller;
+    const listeners = new AbortController();
     let interval: number | undefined;
     let currentRegistration: ServiceWorkerRegistration | null = null;
 
     const onControllerChange = () => {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
+      const next = navigator.serviceWorker.controller;
+      if (controller === next) return;
+      const previous = controller;
+      controller = next;
+      const approved = next && next === requestedWorker.current;
+      requestedWorker.current = null;
+      if (approved) {
+        window.location.reload();
+        return;
+      }
+      // First installation claims the page. Another tab can also activate an
+      // update. Neither event grants permission to discard this tab's draft.
+      setUpdateAvailable(Boolean(previous && next));
     };
 
     const onVisibility = () => {
@@ -99,8 +111,8 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
             if (worker.state === 'installed' && navigator.serviceWorker.controller) {
               setUpdateAvailable(true);
             }
-          });
-        });
+          }, { signal: listeners.signal });
+        }, { signal: listeners.signal });
 
         interval = window.setInterval(() => {
           void nextRegistration.update().catch(() => undefined);
@@ -112,6 +124,7 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      listeners.abort();
       if (interval) window.clearInterval(interval);
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -127,9 +140,14 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
 
   const applyUpdate = useCallback(() => {
     const waiting = registration?.waiting;
-    if (!waiting) return;
-    waiting.postMessage({ type: 'SKIP_WAITING' });
-  }, [registration]);
+    if (waiting) {
+      requestedWorker.current = waiting;
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+    } else if (updateAvailable && navigator.serviceWorker.controller) {
+      // The new worker is already active because another tab approved it.
+      window.location.reload();
+    }
+  }, [registration, updateAvailable]);
 
   const checkForUpdate = useCallback(async () => {
     if (!registration) return;
@@ -156,7 +174,7 @@ export function IntentPwaProvider({ children }: { children: ReactNode }) {
         <div className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[100] mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-white px-4 py-3 text-sm shadow-2xl">
           <div className="min-w-0">
             <p className="font-semibold text-slate-950">LooseMouth update available</p>
-            <p className="truncate text-xs text-slate-600">Reload into the newest chat build.</p>
+            <p className="text-xs text-slate-600">Updating reloads this tab and clears unsent text.</p>
           </div>
           <button
             type="button"
