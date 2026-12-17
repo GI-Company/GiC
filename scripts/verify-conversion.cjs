@@ -194,3 +194,84 @@ test('VirtualLab webhook checks the retrieved subscription before granting acces
     }
   }
 });
+
+function expiredSession() {
+  const h = harness();
+  const { checkoutAccessToken, AUTH_STORAGE_KEY: key } = h.load('lib/checkout-intent');
+  const saved = JSON.stringify({ access_token: 'old', refresh_token: 'fixture', expires_at: 1 });
+  h.storage.set(key, saved);
+  const rotated = { access_token: 'rotated', refresh_token: 'next', expires_in: 3600 };
+  return { h, key, saved, rotated, read: checkoutAccessToken };
+}
+
+test('overlapping research and plan access share one session rotation', async () => {
+  const { h, read, rotated } = expiredSession();
+  let requests = 0;
+  h.fetch = async () => {
+    requests++;
+    return { ok: true, json: async () => rotated };
+  };
+  assert.deepEqual(await Promise.all([read(), read()]), ['rotated', 'rotated']);
+  assert.equal(requests, 1);
+});
+
+test('signing out while a refresh response is parsed cannot restore a session', async () => {
+  const { h, key, read, rotated } = expiredSession();
+  h.fetch = async () => ({ ok: true, json: async () => {
+    h.storage.delete(key);
+    return rotated;
+  } });
+  assert.equal(await read(), null);
+  assert.equal(h.storage.has(key), false);
+});
+
+test('a stale refresh cannot erase, replace or return another sign-in', async () => {
+  for (const status of [200, 400, 401]) {
+    const { h, key, read, rotated } = expiredSession();
+    const newer = JSON.stringify({ access_token: 'newer', expires_at: Date.now() / 1000 + 3600 });
+    h.fetch = async () => {
+      h.storage.set(key, newer);
+      return { ok: status === 200, status, json: async () => rotated };
+    };
+    assert.equal(await read(), null);
+    assert.equal(h.storage.get(key), newer);
+    assert.equal(await read(), 'newer');
+  }
+});
+
+test('after a temporary refresh failure a later request can recover', async () => {
+  const { h, key, read, saved, rotated } = expiredSession();
+  h.fetch = async () => ({ ok: false, status: 503 });
+  await assert.rejects(read(), /try again/);
+  assert.equal(h.storage.get(key), saved);
+  h.fetch = async () => ({ ok: true, json: async () => rotated });
+  assert.equal(await read(), 'rotated');
+});
+
+test('a scheduled refresh cannot act on a different stored session', async () => {
+  const { h, key, saved } = expiredSession();
+  const { browserSession } = h.load('lib/browser-session');
+  const current = JSON.stringify({ access_token: 'replacement', refresh_token: 'other', expires_at: 1 });
+  h.storage.set(key, current);
+  let requests = 0;
+  h.fetch = async () => { requests++; return { ok: false, status: 401 }; };
+  assert.equal(await browserSession(JSON.parse(saved)), null);
+  assert.equal(requests, 0);
+  assert.equal(h.storage.get(key), current);
+});
+
+test('an earlier session cannot consume or cancel a newer pending refresh', async () => {
+  const { h, key, read, rotated } = expiredSession();
+  const pending = [];
+  h.fetch = () => new Promise(resolve => pending.push(resolve));
+  const first = read();
+  h.storage.set(key, JSON.stringify({ access_token: 'replacement', refresh_token: 'other', expires_at: 1 }));
+  const second = read();
+  assert.equal(pending.length, 2);
+  pending[0]({ ok: false, status: 401 });
+  assert.equal(await first, null);
+  const third = read();
+  assert.equal(pending.length, 2);
+  pending[1]({ ok: true, json: async () => rotated });
+  assert.deepEqual(await Promise.all([second, third]), ['rotated', 'rotated']);
+});

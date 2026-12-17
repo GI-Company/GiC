@@ -11,33 +11,13 @@ import IntentClient from '@/components/intent/IntentClient';
 import IntentMiniStudio from '@/components/intent/IntentMiniStudio';
 import IntentPwaControls from '@/components/intent/IntentPwaControls';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
+import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, type AuthSession } from '@/lib/browser-session';
 
-type AuthSession = {
-  access_token: string;
-  refresh_token: string;
-  expires_at?: number;
-  expires_in?: number;
-  user?: { id?: string; email?: string; user_metadata?: { full_name?: string; name?: string }; app_metadata?: { provider?: string } };
-};
-
-const STORAGE_KEY = 'gic-loosemouth-session';
+const refreshError = 'We could not refresh your session. Reload to retry or sign in again.';
 
 function normalizeSession(value: AuthSession): AuthSession {
   const expiresAt = value.expires_at || (value.expires_in ? Math.floor(Date.now() / 1000) + value.expires_in : undefined);
   return { ...value, expires_at: expiresAt };
-}
-
-async function refreshSession(refreshToken: string): Promise<AuthSession | null> {
-  const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
-    method: 'POST',
-    headers: {
-      apikey: SUPABASE_PUBLISHABLE_KEY,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ refresh_token: refreshToken }),
-  });
-  if (!response.ok) return null;
-  return normalizeSession(await response.json() as AuthSession);
 }
 
 export default function IntentAuthGate() {
@@ -136,17 +116,8 @@ export default function IntentAuthGate() {
           return;
         }
 
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
-        const stored = JSON.parse(raw) as AuthSession;
-        if (!stored.access_token || !stored.refresh_token) return;
-        const now = Math.floor(Date.now() / 1000);
-        if (stored.expires_at && stored.expires_at > now + 60) {
-          if (active) setSession(stored);
-          return;
-        }
-        const next = await refreshSession(stored.refresh_token);
-        if (active) persist(next);
+        const current = await browserSession();
+        if (active && current?.refresh_token) setSession(current);
       } catch (cause) {
         if (!active) return;
         if (isOAuthCallback) {
@@ -155,8 +126,8 @@ export default function IntentAuthGate() {
           setError(cause instanceof Error ? cause.message : 'Sign-in failed. Please try again.');
           trackConversion('gic_auth_failed', { method: 'google', reason: 'auth_rejected' });
         } else {
-          // Do not let blocked browser storage prevent the sign-in screen from rendering.
-          try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ }
+          setShowAuth(true);
+          setError(refreshError);
         }
       } finally {
         if (active) setChecked(true);
@@ -170,17 +141,29 @@ export default function IntentAuthGate() {
   useEffect(() => {
     if (!session?.refresh_token || !session.expires_at) return;
     const delay = Math.max((session.expires_at * 1000) - Date.now() - 60_000, 10_000);
+    let active = true;
     const timer = window.setTimeout(async () => {
-      const next = await refreshSession(session.refresh_token);
-      persist(next);
+      try {
+        const next = await browserSession(session);
+        if (active) setSession(next);
+      } catch {
+        if (!active) return;
+        setSession(null);
+        setShowAuth(true);
+        setError(refreshError);
+      }
     }, delay);
-    return () => window.clearTimeout(timer);
-  }, [session, persist]);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [session]);
 
   const authenticated = Boolean(session?.access_token);
 
   useEffect(() => {
-    if (checked && !authenticated) setWorkspaceAnalytics(true);
+    if (checked && !authenticated) {
+      // A temporary refresh failure must not reset the stored account's analytics preference.
+      try { setWorkspaceAnalytics(localStorage.getItem(STORAGE_KEY) ? null : true); }
+      catch { setWorkspaceAnalytics(null); }
+    }
     return () => setWorkspaceAnalytics(null);
   }, [checked, authenticated]);
 
