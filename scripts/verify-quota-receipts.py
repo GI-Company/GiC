@@ -24,7 +24,7 @@ def exercise(connect):
         db.execute(base.split('-- Supabase helper')[0])
         db.execute((SQL / '20261217093000_inference_quota_receipts.sql').read_text())
         for role in ('anon', 'authenticated'):
-            db.execute(psycopg.sql.SQL('set role {}').format(psycopg.sql.Identifier(role)))
+            db.execute("select set_config('role', %s, false)", (role,))
             try:
                 db.execute(CLAIM, ('fixture-actor', 'chat', uuid4()))
             except psycopg.errors.InsufficientPrivilege:
