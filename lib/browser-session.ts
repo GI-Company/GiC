@@ -108,3 +108,14 @@ export async function browserSession(renew?: AuthSession): Promise<AuthSession |
     if (pending?.request === request) pending = undefined;
   }
 }
+
+// Reconcile a mounted workspace without transferring it to a different user.
+// An expired rotation needs a refresh now, before the UI receives its token.
+export async function workspaceSession(previous: AuthSession, scheduled = false): Promise<AuthSession | null> {
+  const current = readStored()?.session;
+  if (!current || previous.user?.id !== current.user?.id) return null;
+  const unchanged = current.access_token === previous.access_token && current.refresh_token === previous.refresh_token;
+  if (!current.refresh_token || (!unchanged && !sameAccount(previous, current))) return null;
+  if (scheduled || !current.expires_at || current.expires_at <= Date.now() / 1000) return browserSession(previous);
+  return unchanged ? previous : current;
+}

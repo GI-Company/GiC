@@ -11,7 +11,7 @@ import IntentClient from '@/components/intent/IntentClient';
 import IntentMiniStudio from '@/components/intent/IntentMiniStudio';
 import IntentPwaControls from '@/components/intent/IntentPwaControls';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
-import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, clearBrowserSession, saveBrowserSession, type AuthSession } from '@/lib/browser-session';
+import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, clearBrowserSession, saveBrowserSession, workspaceSession, type AuthSession } from '@/lib/browser-session';
 
 const refreshError = 'We could not refresh your session. Reload to retry or sign in again.';
 
@@ -21,6 +21,7 @@ function normalizeSession(value: AuthSession): AuthSession {
 }
 
 export default function IntentAuthGate() {
+  const [renewing, setRenewing] = useState<AuthSession | null>(null);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [checked, setChecked] = useState(false);
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -136,23 +137,48 @@ export default function IntentAuthGate() {
     return () => { active = false; };
   }, [persist]);
 
-
   useEffect(() => {
-    if (!session?.refresh_token || !session.expires_at) return;
-    const delay = Math.max((session.expires_at * 1000) - Date.now() - 60_000, 10_000);
-    let active = true;
-    const timer = window.setTimeout(async () => {
+    if (!session) return;
+    let revision = 0;
+    let scheduled = false;
+    const reconcile = async () => {
+      const request = ++revision;
       try {
-        const next = await browserSession(session);
-        if (active) setSession(current => current === session ? next : current);
+        if (!session.expires_at || session.expires_at <= Date.now() / 1000) {
+          setRenewing(session);
+        }
+        const next = await workspaceSession(session, scheduled);
+        if (request !== revision) return;
+        setSession(current => current === session ? next : current);
       } catch {
-        if (!active) return;
+        if (request !== revision) return;
         setSession(null);
         setShowAuth(true);
         setError(refreshError);
+      } finally {
+        if (request === revision) setRenewing(null);
       }
-    }, delay);
-    return () => { active = false; window.clearTimeout(timer); };
+    };
+    const restore = () => { void reconcile(); };
+    function onStorage(event: StorageEvent) {
+      if (event.key === STORAGE_KEY || event.key === null) restore();
+    }
+    function onVisibility() {
+      if (document.visibilityState === 'visible') restore();
+    }
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', restore);
+    document.addEventListener('visibilitychange', onVisibility);
+    restore();
+    const delay = Math.max((session.expires_at || 0) * 1000 - Date.now() - 60_000, 10_000);
+    const timer = window.setTimeout(() => { scheduled = true; restore(); }, delay);
+    return () => {
+      revision++;
+      window.clearTimeout(timer);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', restore);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [session]);
 
   const authenticated = Boolean(session?.access_token);
@@ -281,7 +307,7 @@ export default function IntentAuthGate() {
     return <IntentMiniStudio />;
   }
 
-  if (!checked) {
+  if (!checked || (session && renewing === session)) {
     return <main className="min-h-screen bg-white" aria-busy="true" />;
   }
 
