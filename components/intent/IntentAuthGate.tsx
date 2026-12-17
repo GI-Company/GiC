@@ -11,7 +11,7 @@ import IntentClient from '@/components/intent/IntentClient';
 import IntentMiniStudio from '@/components/intent/IntentMiniStudio';
 import IntentPwaControls from '@/components/intent/IntentPwaControls';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
-import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, saveBrowserSession, type AuthSession } from '@/lib/browser-session';
+import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, clearBrowserSession, saveBrowserSession, type AuthSession } from '@/lib/browser-session';
 
 const refreshError = 'We could not refresh your session. Reload to retry or sign in again.';
 
@@ -258,7 +258,7 @@ export default function IntentAuthGate() {
     const token = session?.access_token;
     setSession(null);
     try {
-      await saveBrowserSession(null);
+      if (session) await clearBrowserSession(session);
     } catch {
       setShowAuth(true);
       setError('Could not clear the saved session. Clear site data on this device before leaving.');

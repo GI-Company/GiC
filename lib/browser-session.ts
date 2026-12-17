@@ -41,6 +41,22 @@ export function saveBrowserSession(next: AuthSession | null, expected?: string):
   });
 }
 
+function sameAccount(previous: AuthSession, current: AuthSession) {
+  const id = previous.user?.id;
+  return typeof id === 'string' && id.length > 0 && id === current.user?.id;
+}
+
+// Only clear the session that the sign-out action belongs to, including a
+// newer rotation of that account. A different tab may have switched accounts.
+export function clearBrowserSession(previous: AuthSession): Promise<void> {
+  return exclusive('storage', async () => {
+    const current = readStored()?.session;
+    if (current && (current.access_token === previous.access_token || sameAccount(previous, current))) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    }
+  });
+}
+
 function fresh(session: AuthSession) {
   return Boolean(session.expires_at && session.expires_at > Date.now() / 1000 + 60);
 }
@@ -48,7 +64,7 @@ function fresh(session: AuthSession) {
 // A different tab may already have rotated the same account. Never pass a
 // replacement account to an earlier request or rely on this for authorization.
 function alreadyRotated(previous: AuthSession, current = readStored()?.session) {
-  return current?.user?.id && current.user.id === previous.user?.id && fresh(current) ? current : null;
+  return current && sameAccount(previous, current) && fresh(current) ? current : null;
 }
 
 async function rotate(snapshot: string, session: AuthSession): Promise<AuthSession | null> {
@@ -77,13 +93,11 @@ export async function browserSession(renew?: AuthSession): Promise<AuthSession |
   const record = readStored();
   if (!record) return null;
   const { snapshot, session } = record;
-  if (renew) {
-    if (session.access_token !== renew.access_token || session.refresh_token !== renew.refresh_token) {
-      return alreadyRotated(renew, session);
-    }
-  } else if (fresh(session)) {
-    return session;
-  }
+  const changed = renew && (session.access_token !== renew.access_token || session.refresh_token !== renew.refresh_token);
+  if (renew && changed && !sameAccount(renew, session)) return null;
+  // A suspended tab can wake after a newer rotation is itself due for renewal.
+  // Only force renewal for an unchanged timer. Otherwise use the current record.
+  if ((!renew || changed) && fresh(session)) return session;
   if (!session.refresh_token) return session.expires_at ? null : session;
   if (pending?.snapshot === snapshot) return pending.request;
   const request = exclusive('refresh', () => rotate(snapshot, session));

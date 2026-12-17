@@ -345,3 +345,40 @@ test('blocked storage and malformed session data surface a safe recovery error',
   bad.storage.get = () => { throw Error('blocked'); };
   await assert.rejects(browserSession(), /Unable to read your saved session/);
 });
+
+test('a suspended timer renews the latest same-account credentials when those too are expiring', async () => {
+  const [a, b] = twoTabs();
+  const user = { id: 'same' };
+  const prior = { access_token: 'before', refresh_token: 'prior', expires_at: 1, user };
+  await b.saveBrowserSession({ access_token: 'intermediate', refresh_token: 'latest', expires_at: Date.now() / 1000 + 30, user });
+  let requests = 0;
+  a.h.fetch = async (_, options) => {
+    requests++;
+    assert.equal(JSON.parse(options.body).refresh_token, 'latest');
+    return { ok: true, json: async () => ({ access_token: 'renewed', refresh_token: 'after', expires_in: 3600, user }) };
+  };
+  assert.equal((await a.browserSession(prior))?.access_token, 'renewed');
+  assert.equal(requests, 1);
+  assert.equal((await b.browserSession())?.access_token, 'renewed');
+});
+
+test('an old timer stops after sign-out even if its own access token has time left', async () => {
+  const [a, b] = twoTabs();
+  const prior = { access_token: 'before', refresh_token: 'prior', expires_at: Date.now() / 1000 + 30, user: { id: 'first' } };
+  await a.saveBrowserSession(prior);
+  await b.saveBrowserSession(null);
+  assert.equal(await a.browserSession(prior), null);
+  assert.equal(a.h.storage.has(a.AUTH_STORAGE_KEY), false);
+});
+
+test('sign-out from an older tab clears a matching rotation but leaves a different account alone', async () => {
+  const [a, b] = twoTabs();
+  const prior = { access_token: 'before', refresh_token: 'prior', user: { id: 'first' } };
+  for (const id of ['second', 'first']) {
+    const current = { access_token: 'after', refresh_token: 'rotated', user: { id } };
+    await b.saveBrowserSession(current);
+    await a.clearBrowserSession(prior);
+    if (id === 'second') assert.equal(b.h.storage.get(b.AUTH_STORAGE_KEY), JSON.stringify(current));
+    else assert.equal(b.h.storage.has(b.AUTH_STORAGE_KEY), false);
+  }
+});
