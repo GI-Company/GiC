@@ -26,7 +26,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { trackConversion } from '@/lib/conversion-events';
 import { takeEntryPrompt } from '@/lib/product-onboarding';
 import AssistantMessage from '@/components/intent/AssistantMessage';
@@ -191,6 +191,8 @@ export default function IntentClient({
   const [historyError, setHistoryError] = useState('');
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuCloseRef = useRef<HTMLButtonElement>(null);
+  const desktopTitleRef = useRef<HTMLHeadingElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [feedbackDraft, setFeedbackDraft] = useState<{ key: string; reason: string; comment: string } | null>(null);
@@ -209,6 +211,30 @@ export default function IntentClient({
   const preferencesLoadedRef = useRef(false);
   const activationTrackedRef = useRef(false);
   const billingTierRef = useRef<'free' | 'paid' | 'enhanced'>('free');
+
+  // Keep native focus containment and restoration tied to the drawer's lifetime.
+  const mountMobileMenu = useCallback((dialog: HTMLDialogElement | null) => {
+    if (!dialog) return;
+    const desktop = window.matchMedia('(min-width: 64rem)'); // Tailwind lg
+    const closeOnDesktop = () => {
+      // The mobile opener is now hidden. Release inertness before focusing the workspace.
+      dialog.close();
+      desktopTitleRef.current?.focus({ preventScroll: true });
+      setMobileMenuOpen(false);
+    };
+    if (desktop.matches) {
+      closeOnDesktop();
+      return;
+    }
+    dialog.showModal();
+    // On short screens the scroll container can receive initial focus instead.
+    mobileMenuCloseRef.current?.focus({ preventScroll: true });
+    desktop.addEventListener('change', closeOnDesktop, { once: true });
+    return () => {
+      desktop.removeEventListener('change', closeOnDesktop);
+      dialog.close();
+    };
+  }, []);
 
   const workbenchConversationTurns = useMemo(() => turns.map((turn) => ({
     role: turn.role,
@@ -1060,8 +1086,14 @@ export default function IntentClient({
 
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(true)}
+                onClick={(event) => {
+                  // A tap does not focus buttons in every browser.
+                  event.currentTarget.focus({ preventScroll: true });
+                  setMobileMenuOpen(true);
+                }}
                 aria-label="Open sessions and settings"
+                aria-haspopup="dialog"
+                aria-expanded={mobileMenuOpen}
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 <Menu size={18} />
@@ -1074,20 +1106,23 @@ export default function IntentClient({
           </header>
 
           {mobileMenuOpen && (
-            <>
-              <button
-                type="button"
-                aria-label="Close sessions and settings"
-                onClick={() => setMobileMenuOpen(false)}
-                className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-[1px] lg:hidden"
-              />
-              <aside className="fixed inset-y-0 right-0 z-[60] w-[min(88vw,360px)] overflow-y-auto border-l border-slate-200 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] shadow-2xl lg:hidden">
+            <dialog
+              ref={mountMobileMenu}
+              aria-label="Sessions and settings"
+              onCancel={() => setMobileMenuOpen(false)}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setMobileMenuOpen(false);
+              }}
+              className="fixed inset-0 m-0 ml-auto h-dvh max-h-none w-[min(88vw,360px)] max-w-none overflow-hidden bg-white p-0 shadow-2xl backdrop:bg-slate-950/35 backdrop:backdrop-blur-[1px]"
+            >
+              <div className="h-full overflow-y-auto overscroll-contain border-l border-slate-200 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-semibold text-slate-950">LooseMouth</p>
                     <p className="text-xs text-slate-500">{displayName} · {billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : accessToken ? 'Free' : 'Guest'}</p>
                   </div>
                   <button
+                    ref={mobileMenuCloseRef}
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
                     aria-label="Close menu"
@@ -1134,7 +1169,7 @@ export default function IntentClient({
                         }`}
                       >
                         {mode}
-                        <span className="mt-0.5 block text-[9px] font-medium text-slate-500">
+                        <span className="mt-0.5 block text-[9px] font-medium text-slate-600">
                           {availableModes.includes(mode) ? 'Available' : availabilityChecked ? 'Offline' : 'Checking'}
                         </span>
                       </button>
@@ -1280,8 +1315,8 @@ export default function IntentClient({
                 >
                   <LogOut size={15} /> {accessToken ? 'Sign out' : 'Log in / Sign up'}
                 </button>
-              </aside>
-            </>
+              </div>
+            </dialog>
           )}
 
           <header className="hidden shrink-0 border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur lg:block">
@@ -1294,7 +1329,7 @@ export default function IntentClient({
                   </button>
                 )}
                 <Image src="/images/loosemouth-model-logo.png" alt="LooseMouth model logo" width={1456} height={1080} priority sizes="40px" className="h-8 w-10 shrink-0 object-contain" />
-                <h1 className="text-lg font-semibold tracking-tight text-slate-950">LooseMouth</h1>
+                <h1 ref={desktopTitleRef} tabIndex={-1} className="text-lg font-semibold tracking-tight text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">LooseMouth</h1>
                 <span className="hidden rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 xl:inline">
                   {billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : accessToken ? 'Free' : 'Guest'}
                 </span>

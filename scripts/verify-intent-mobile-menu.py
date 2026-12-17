@@ -1,0 +1,81 @@
+"""Run with Python Playwright against a local production build on port 3971."""
+import os
+
+from playwright.sync_api import expect, sync_playwright
+
+ORIGIN = 'http://127.0.0.1:3971'
+
+
+def check(browser, width, height):
+    mobile = {'width': width, 'height': height}
+    context = browser.new_context(viewport=mobile, is_mobile=True, has_touch=True, service_workers='block')
+    context.set_default_timeout(10000)
+    context.route('**/*', lambda route: route.continue_() if (
+        route.request.method == 'GET' and route.request.url.startswith(ORIGIN + '/')
+    ) else route.abort())
+    page = context.new_page()
+    page.goto(ORIGIN + '/intent')
+    composer = page.get_by_placeholder('Message LooseMouth…')
+    opener = page.get_by_role('button', name='Open sessions and settings')
+    menu = page.get_by_role('dialog', name='Sessions and settings')
+    close = page.get_by_role('button', name='Close menu', exact=True)
+    composer.fill('unsent draft')
+
+    def check_closed():
+        expect(menu).to_be_hidden()
+        expect(opener).to_be_focused()
+        expect(opener).to_have_attribute('aria-expanded', 'false')
+        expect(composer).to_have_value('unsent draft')
+
+    opener.press('Enter')
+    expect(close).to_be_focused()
+    expect(menu).to_be_visible()
+    # Covered controls must be inert, even to programmatic focus.
+    composer.focus()
+    expect(close).to_be_focused()
+    for key in ('Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab'):
+        page.keyboard.press(key)
+        # When Tab moves into browser chrome, the next Tab must re-enter the dialog.
+        if not page.evaluate('document.hasFocus()'):
+            page.keyboard.press(key)
+        if not menu.evaluate('(el) => document.hasFocus() && el.contains(document.activeElement)'):
+            raise AssertionError('Keyboard focus escaped the dialog')
+    page.keyboard.press('Escape')
+    check_closed()
+
+    opener.press('Space')
+    expect(close).to_be_focused()
+    close.press('Enter')
+    check_closed()
+
+    opener.tap()
+    expect(menu).to_be_visible()
+    menu.get_by_text('Recent sessions', exact=True).tap()
+    expect(menu).to_be_visible()
+    page.touchscreen.tap(5, height // 2)
+    check_closed()
+
+    opener.press('Enter')
+    expect(menu).to_be_visible()
+    page.set_viewport_size({'width': 1024, 'height': 768})
+    expect(menu).to_be_hidden()
+    expect(page.get_by_role('complementary', name='Workspace sidebar')).to_be_visible()
+    expect(page.get_by_role('heading', name='LooseMouth', exact=True, level=1)).to_be_focused()
+    composer.focus()
+    expect(composer).to_be_focused()
+    page.set_viewport_size(mobile)
+    expect(opener).to_be_visible()
+    expect(menu).to_be_hidden()
+    expect(composer).to_have_value('unsent draft')
+    context.close()
+    print(f'Passed keyboard, touch, desktop resize and draft checks at {width} × {height}')
+
+
+if __name__ == '__main__':
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        try:
+            check(browser, 390, 844)
+            check(browser, 320, 568)
+        finally:
+            browser.close()
