@@ -123,3 +123,74 @@ test('VirtualLab sign-in returns to the original page without initiating a payme
     assert.equal(labReturn(invalid), null);
   }
 });
+
+test('VirtualLab monthly plans require exactly one month per Stripe billing interval', async () => {
+  const load = require('./load-typescript.cjs');
+  const env = {
+    STRIPE_SECRET_KEY: require('node:crypto').randomUUID(),
+    VLAB_STRIPE_RESEARCHER_PRICE_ID: 'price_Researcher',
+    VLAB_STRIPE_LABORATORY_PRICE_ID: 'price_Laboratory',
+  };
+  for (const count of [1, 3, 12, 0, undefined, '1']) {
+    const billing = load('lib/virtual-lab-billing.ts', env, async url => Response.json({
+      id: new URL(url).pathname.split('/').pop(),
+      active: true, currency: 'usd', unit_amount: 1000,
+      recurring: { interval: 'month', interval_count: count, usage_type: 'licensed' },
+    }));
+    for (const tier of ['researcher', 'laboratory']) {
+      const price = await billing.stripePrice(tier);
+      assert.equal(Boolean(price), count === 1, tier + ' interval_count=' + String(count));
+    }
+  }
+});
+
+test('VirtualLab webhook checks the retrieved subscription before granting access', async () => {
+  const { createHmac, randomUUID } = require('node:crypto');
+  const load = require('./load-typescript.cjs');
+  const env = {
+    VLAB_STRIPE_WEBHOOK_SECRET: randomUUID(), STRIPE_SECRET_KEY: randomUUID(),
+    SUPABASE_SECRET_KEY: randomUUID(),
+    VLAB_STRIPE_RESEARCHER_PRICE_ID: 'price_Researcher',
+    VLAB_STRIPE_LABORATORY_PRICE_ID: 'price_Laboratory',
+  };
+  const monthly = { interval: 'month', interval_count: 1, usage_type: 'licensed' };
+  const writes = [];
+  let subscription;
+  const { POST } = load('app/api/virtual-lab/billing/webhook/route.ts', env, async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/subscriptions/sub_test') return Response.json(subscription);
+    if (path === '/rest/v1/virtual_lab_billing_entitlements' && options.method === 'POST') {
+      writes.push(JSON.parse(options.body));
+    }
+    return Response.json([]);
+  });
+  for (const plan of ['researcher', 'laboratory']) {
+    const metadata = { vlab_user_id: randomUUID(), vlab_plan: plan };
+    const id = env['VLAB_STRIPE_' + plan.toUpperCase() + '_PRICE_ID'];
+    for (const [status, recurring, tier] of [
+      ['active', monthly, plan],
+      ['active', { ...monthly, interval_count: 3 }, null],
+      ['trialing', { ...monthly, interval: 'year' }, null],
+      ['active', { ...monthly, interval_count: '1' }, null],
+      ['active', undefined, null],
+      ['trialing', monthly, plan],
+      ['canceled', { ...monthly, interval_count: 3 }, 'inactive'],
+    ]) {
+      writes.length = 0;
+      subscription = { id: 'sub_test', customer: 'cus_test', metadata, status,
+        items: { data: [{ price: { id, recurring } }] } };
+      const checkout = status === 'active';
+      const body = JSON.stringify({ id: randomUUID(),
+        type: checkout ? 'checkout.session.completed' : 'customer.subscription.updated',
+        data: { object: checkout ? { mode: 'subscription', subscription: 'sub_test', metadata } : subscription },
+      });
+      const t = Math.floor(Date.now() / 1000);
+      const signature = createHmac('sha256', env.VLAB_STRIPE_WEBHOOK_SECRET).update(t + '.' + body).digest('hex');
+      const response = await POST(new Request('https://example.com', {
+        method: 'POST', body, headers: { 'stripe-signature': 't=' + t + ',v1=' + signature },
+      }));
+      assert.equal(response.status, 200);
+      assert.deepEqual(writes.map(row => row.tier), tier ? [tier] : [], JSON.stringify({ plan, status, recurring }));
+    }
+  }
+});
