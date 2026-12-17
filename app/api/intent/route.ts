@@ -151,8 +151,13 @@ export async function POST(request: NextRequest) {
   const tier = user ? await billingTier(user.id) : 'free';
   const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
-  const quota = await consumeQuota(actor, quotaLimit, quotaWindow);
+  const requestId = request.headers.get('idempotency-key');
+  if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+    return error('Invalid request identifier.', 400);
+  }
+  const quota = await consumeQuota(actor, quotaLimit, quotaWindow, requestId ?? undefined);
   if (!quota) return error(QUOTA_UNAVAILABLE, 503);
+  if (quota.duplicate) return error('This request already counted toward your limit. Edit the message to start a new request.', 409);
   if (!quota.allowed) {
     const response = error(
       authenticated

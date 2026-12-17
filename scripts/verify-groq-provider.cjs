@@ -34,7 +34,7 @@ const endpoint = 'https://preview.example/api/intent';
 const groq = 'https://api.groq.com/openai/v1/chat/completions';
 const response = msg => Response.json({choices:[{message:msg}]});
 const tool = (id, name, args = {}) => ({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
-function harness({tier = 'free', replies = [], quotaAllowed = true, quotaReply, key = 'fake-preview-key'} = {}) {
+function harness({tier = 'free', replies = [], quotaAllowed = true, quotaReply, claim, key = 'fake-preview-key'} = {}) {
   const calls = [];
   const env = {NEXT_PUBLIC_SUPABASE_URL:'https://supabase.example',SUPABASE_SECRET_KEY:crypto.randomUUID(),GROQ_API:key};
   const fetch = async (input, init) => {
@@ -48,13 +48,15 @@ function harness({tier = 'free', replies = [], quotaAllowed = true, quotaReply, 
     assert.equal(url.hostname, 'supabase.example');
     if (url.pathname === '/auth/v1/user') return Response.json({id:'preview-user',email_confirmed_at:'2026-11-01'});
     if (url.pathname.endsWith('/loosemouth_billing_entitlements')) return Response.json([{tier,subscription_status:'active'}]);
+    if (url.pathname.endsWith('/consume_inference_quota_once')) return claim(JSON.parse(init.body));
     if (url.pathname.endsWith('/consume_inference_quota')) return quotaReply ? quotaReply() : Response.json([{allowed:quotaAllowed,remaining:quotaAllowed ? 1 : 0,reset_at:'2030-01-01T00:00:00Z'}]);
     if (url.pathname.endsWith('/loosemouth_usage_events')) return new Response(null,{status:201});
     throw Error('Unexpected mock request');
   };
-  const post = (body, {authenticated=false, artifact=false}={}) => {
+  const post = (body, {authenticated=false, artifact=false, requestId}={}) => {
     const path = artifact ? 'app/api/intent/artifact/route.ts' : 'app/api/intent/route.ts';
     const headers = {'content-type':'application/json'};
+    if (requestId) headers['idempotency-key'] = requestId;
     if (authenticated) headers.authorization = 'Bearer fake-user';
     return load(path, env, fetch).POST(new NextRequest(artifact ? endpoint+'/artifact' : endpoint,{
       method:'POST',headers,body:JSON.stringify(body),
@@ -251,4 +253,53 @@ test('quota diagnostics log only a fixed category, without request or response d
     assert.deepEqual(Array.from(log.mock.calls.at(-1).arguments), ['inference_quota_unavailable', reason]);
   }
   assert.equal(log.mock.callCount(), 5);
+});
+
+test('a lost quota response never falls back to another increment or authorizes replay', async () => {
+  const requests = [];
+  const {post, calls} = harness({claim: input => {
+    requests.push(input);
+    if (requests.length === 1) throw Error('response lost');
+    return Response.json([{duplicate:true, allowed:false, remaining:null}]);
+  }});
+  const requestId = crypto.randomUUID();
+  assert.equal((await post({message:'Hello'}, {requestId:'invalid'})).status, 400);
+  assert.equal((await post({message:'Hello'}, {requestId})).status, 503);
+  assert.equal(requests.length, 1);
+  assert.equal((await post({message:'Hello'}, {requestId})).status, 409);
+  assert.equal((await post({message:'Changed'}, {requestId})).status, 409);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(r => r.p_request_id === requestId && r.p_operation === 'intent'));
+  assert.equal(calls.length, 0);
+});
+
+test('keyed chat requires a fresh decision before invoking Groq', async () => {
+  for (const duplicate of [undefined, false, true]) {
+    const {post, calls} = harness({claim: () => Response.json([{
+      allowed:true, remaining:0, reset_at:'2030-01-01T00:00:00Z', duplicate,
+    }]), replies:[{content:'Hello'}]});
+    const r = await post({message:'Hello'}, {authenticated:true, requestId:crypto.randomUUID()});
+    assert.equal(r.status, duplicate === false ? 200 : 503);
+    assert.equal(calls.length, duplicate === false ? 1 : 0);
+  }
+});
+
+test('INTENT reuses the pending key across network errors, server errors and duplicate replies', async () => {
+  const ids = [];
+  const sender = load('lib/intent-request.ts', {}, async (_, init) => {
+    ids.push(init.headers['Idempotency-Key']);
+    if (ids.length === 1) throw Error('offline');
+    if (ids.length === 2) return new Response('{');
+    return Response.json({}, {status:[0, 0, 0, 503, 409, 200, 503, 200][ids.length]});
+  }).createIntentSender();
+  await assert.rejects(sender.post('one'));
+  await assert.rejects(sender.post('one'));
+  await sender.post('one');
+  await sender.post('one');
+  await sender.post('two');
+  await sender.post('two');
+  sender.reset();
+  await sender.post('two');
+  assert.equal(new Set(ids.slice(0, 4)).size, 1);
+  assert.equal(new Set(ids).size, 4);
 });
