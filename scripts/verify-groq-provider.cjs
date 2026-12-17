@@ -34,7 +34,7 @@ const endpoint = 'https://preview.example/api/intent';
 const groq = 'https://api.groq.com/openai/v1/chat/completions';
 const response = msg => Response.json({choices:[{message:msg}]});
 const tool = (id, name, args = {}) => ({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
-function harness({tier = 'free', replies = [], quotaAllowed = true, key = 'fake-preview-key'} = {}) {
+function harness({tier = 'free', replies = [], quotaAllowed = true, quotaReply, key = 'fake-preview-key'} = {}) {
   const calls = [];
   const env = {NEXT_PUBLIC_SUPABASE_URL:'https://supabase.example',SUPABASE_SECRET_KEY:crypto.randomUUID(),GROQ_API:key};
   const fetch = async (input, init) => {
@@ -48,7 +48,7 @@ function harness({tier = 'free', replies = [], quotaAllowed = true, key = 'fake-
     assert.equal(url.hostname, 'supabase.example');
     if (url.pathname === '/auth/v1/user') return Response.json({id:'preview-user',email_confirmed_at:'2026-11-01'});
     if (url.pathname.endsWith('/loosemouth_billing_entitlements')) return Response.json([{tier,subscription_status:'active'}]);
-    if (url.pathname.endsWith('/consume_inference_quota')) return Response.json([{allowed:quotaAllowed,remaining:9}]);
+    if (url.pathname.endsWith('/consume_inference_quota')) return quotaReply ? quotaReply() : Response.json([{allowed:quotaAllowed,remaining:quotaAllowed ? 1 : 0,reset_at:'2030-01-01T00:00:00Z'}]);
     if (url.pathname.endsWith('/loosemouth_usage_events')) return new Response(null,{status:201});
     throw Error('Unexpected mock request');
   };
@@ -186,3 +186,41 @@ test('enhanced complex reasoning uses an optional bounded critic call',async()=>
   assert.equal(data.answer,'Corrected answer');assert.equal(data.agent.calls,2);assert.equal(data.agent.critic,'completed');
   assert.equal(calls[1].model,'openai/gpt-oss-20b');
 });
+
+for (const authenticated of [false, true]) {
+  const actor = authenticated ? 'account' : 'guest';
+  test(`${actor} quota outages block inference without claiming exhaustion`, async () => {
+    const valid = {allowed:true, remaining:1, reset_at:'2030-01-01T00:00:00Z'};
+    for (const quotaReply of [
+      () => { throw new Error('timeout'); },
+      () => new Response('unavailable', {status:503}),
+      () => new Response('invalid JSON'),
+      () => Response.json([]),
+      () => Response.json([valid, valid]),
+      () => Response.json([{...valid, allowed:'false'}]),
+      () => Response.json([{...valid, remaining:-1}]),
+      () => Response.json([{...valid, reset_at:'invalid'}]),
+    ]) {
+      const {post, calls} = harness({quotaReply});
+      const result = await post({message:'Hello'}, {authenticated});
+      assert.equal(result.status, 503);
+      assert.equal(result.headers.get('x-ratelimit-remaining'), null);
+      assert.equal(result.headers.get('cache-control'), 'no-store');
+      const body = await result.json();
+      assert.equal(body.auth_required, undefined);
+      assert.match(body.error, /try again/i);
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  test(`${actor} confirmed exhaustion keeps rate-limit and sign-up behavior`, async () => {
+    const {post, calls} = harness({quotaAllowed:false});
+    const result = await post({message:'Hello'}, {authenticated});
+    assert.equal(result.status, 429);
+    assert.equal(result.headers.get('x-ratelimit-limit'), authenticated ? '10' : '5');
+    assert.equal(result.headers.get('x-ratelimit-remaining'), '0');
+    assert.equal(result.headers.get('x-ratelimit-reset'), '2030-01-01T00:00:00Z');
+    assert.equal((await result.json()).auth_required, !authenticated);
+    assert.equal(calls.length, 0);
+  });
+}

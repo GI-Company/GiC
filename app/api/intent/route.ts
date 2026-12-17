@@ -15,7 +15,7 @@ type LooseMouthMode = HostedMode;
 
 async function consumeQuota(actorKey: string, limit: number, windowSeconds: number) {
   const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!SUPABASE_URL || !secret) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: false };
+  if (!SUPABASE_URL || !secret) return null;
   try {
     const response = await fetch(new URL('/rest/v1/rpc/consume_inference_quota', SUPABASE_URL), {
       method: 'POST',
@@ -24,14 +24,17 @@ async function consumeQuota(actorKey: string, limit: number, windowSeconds: numb
       cache: 'no-store',
       signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
+    if (!response.ok) return null;
     const data: unknown = await response.json();
-    const row = Array.isArray(data) ? data[0] : null;
-    if (!row || typeof row !== 'object') return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    const result = row as Record<string, unknown>;
-    return { allowed: result.allowed === true, remaining: Number(result.remaining ?? 0), resetAt: typeof result.reset_at === 'string' ? result.reset_at : null, configured: true };
+    // The RPC returns one decision. Only an explicit denial means the limit was reached.
+    if (!Array.isArray(data) || data.length !== 1 || !data[0] || typeof data[0] !== 'object') return null;
+    const { allowed, remaining, reset_at: resetAt } = data[0] as Record<string, unknown>;
+    if (typeof allowed !== 'boolean' || typeof remaining !== 'number' || !Number.isInteger(remaining)) return null;
+    if (remaining < 0 || remaining >= limit || (!allowed && remaining !== 0)) return null;
+    if (typeof resetAt !== 'string' || !Number.isFinite(Date.parse(resetAt)) || /[\r\n]/.test(resetAt)) return null;
+    return { allowed, remaining, resetAt };
   } catch {
-    return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
+    return null;
   }
 }
 
@@ -173,7 +176,7 @@ export async function POST(request: NextRequest) {
   const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
   const quota = await consumeQuota(actor, quotaLimit, quotaWindow);
-  if (!quota.configured) return error('Inference access is being configured. Please try again shortly.', 503);
+  if (!quota) return error('We could not verify your usage limit. Please try again shortly.', 503);
   if (!quota.allowed) {
     const response = error(
       authenticated
