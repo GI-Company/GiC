@@ -8,6 +8,8 @@ create table public.inference_quota_receipts (
   primary key (actor_key, operation, request_id)
 );
 
+create index inference_quota_receipts_expiry_idx on public.inference_quota_receipts (expires_at);
+
 alter table public.inference_quota_receipts enable row level security;
 revoke all on public.inference_quota_receipts from public, anon, authenticated, service_role;
 
@@ -35,7 +37,8 @@ begin
   perform 1 from public.inference_rate_limits where actor_key = p_actor_key for update;
 
   delete from public.inference_quota_receipts
-    where actor_key = p_actor_key and expires_at <= clock_timestamp();
+    where actor_key = p_actor_key and operation = p_operation and request_id = p_request_id
+      and expires_at <= clock_timestamp();
   select expires_at into seen_until from public.inference_quota_receipts
     where actor_key = p_actor_key and operation = p_operation and request_id = p_request_id;
   if found then
@@ -50,6 +53,18 @@ begin
   if decision.allowed then
     insert into public.inference_quota_receipts(actor_key, operation, request_id, expires_at)
       values (p_actor_key, p_operation, p_request_id, decision.reset_at);
+
+    -- Amortize expiry across successful claims, including actors who never
+    -- return. Skip rows being processed elsewhere instead of blocking a claim.
+    with expired as (
+      select r.actor_key, r.operation, r.request_id
+      from public.inference_quota_receipts r
+      where r.expires_at <= statement_timestamp()
+      order by r.expires_at
+      limit 8 for update skip locked
+    )
+    delete from public.inference_quota_receipts r using expired e
+      where (r.actor_key, r.operation, r.request_id) = (e.actor_key, e.operation, e.request_id);
   end if;
   return query select decision.allowed, decision.remaining, decision.reset_at, false;
 end;
