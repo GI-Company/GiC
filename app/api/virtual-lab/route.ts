@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { NextRequest, NextResponse } from 'next/server';
 import { user, entitlement, consumeWorkbenchQuota } from '@/lib/workbench-access';
 import { vlabEntitlement, isActiveVirtualLab } from '@/lib/virtual-lab-billing';
@@ -49,14 +50,14 @@ export async function POST(req:NextRequest) {
     if (body.action==='rho_run') {
       const protocol=validateRhoProtocol(body.protocol);
       const quota=await consumeWorkbenchQuota(`lab-run:${check.me.id}`);
-      if (!quota.configured) return fail('Lab access is being configured.',503);
+      if (!quota) return fail(QUOTA_UNAVAILABLE,503);
       if (!quota.allowed) return fail('Lab action limit reached. Try again after the hourly reset.',429);
       return NextResponse.json({bundle:await rhoEvidence(protocol)},{headers});
     }
     const protocol=validateProposal(body.protocol);
     if (body.action!=='run' && body.action!=='agent') return fail('Unsupported lab action.',400);
     const quota=await consumeWorkbenchQuota(`${body.action==='run'?'lab-run':'lab-agent'}:${check.me.id}`);
-    if (!quota.configured) return fail('Lab access is being configured.',503);
+    if (!quota) return fail(QUOTA_UNAVAILABLE,503);
     if (!quota.allowed) return fail('Lab action limit reached. Try again after the hourly reset.',429);
     if (body.action==='run') {
       const bundle=await evidenceBundle(protocol);

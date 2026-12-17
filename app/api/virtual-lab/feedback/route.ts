@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { NextRequest,NextResponse } from 'next/server';
 import { SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY } from '@/lib/supabase-public';
 import { user,consumeWorkbenchQuota } from '@/lib/workbench-access';
@@ -16,7 +17,7 @@ export async function POST(req:NextRequest){
     if(typeof details!=='string'||details.trim().length<15||details.length>3000)return error('Enter 15–3000 characters of feedback.',400);
     if(typeof release!=='string'||release.length>80||!/^[-a-zA-Z0-9_.+]+$/.test(release))return error('Invalid release version.',400);
     const quota=await consumeWorkbenchQuota('vlab-beta-feedback:'+me.id);
-    if(!quota.configured)return error('Feedback service is being configured.',503);
+    if(!quota)return error(QUOTA_UNAVAILABLE,503);
     if(!quota.allowed)return error('Feedback limit reached for this hour.',429);
     const token=req.headers.get('authorization')!.slice(7);
     const response=await fetch(new URL('/rest/v1/virtual_lab_beta_feedback',SUPABASE_URL),{

@@ -3,7 +3,7 @@ const root=path.resolve(__dirname,'..');
 function harness({token='hf_test_private',allowed=true,configured=true}={}) {
   const cache=new Map(), h={calls:[],quota:0,fetch:async()=>{throw Error('Unexpected fetch');}};
   h.load=name=>{
-    if(name==='@/lib/workbench-access')return {consumeWorkbenchQuota:async()=>{h.quota++;return {allowed,configured};}};
+    if(name==='@/lib/workbench-access')return {consumeWorkbenchQuota:async()=>{h.quota++;return configured ? {allowed} : null;}};
     if(!name.startsWith('@/')&&!name.startsWith('lib/')&&!name.startsWith('app/'))return require(name);
     const file=path.join(root,name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file);
     const exports={};cache.set(file,exports);

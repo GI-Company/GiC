@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { consumeWorkbenchQuota } from '@/lib/workbench-access';
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest) {
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   const actor = createHash('sha256').update(ip).digest('hex');
   const quota = await consumeWorkbenchQuota(`intent-hf:${actor}`);
-  if (!quota.configured) return fail('Inference access is being configured. Try again shortly.', 503);
+  if (!quota) return fail(QUOTA_UNAVAILABLE, 503);
   if (!quota.allowed) return fail('Research studio limit reached (8 requests per hour). Try again after the hourly reset.', 429);
 
   const controller = new AbortController();

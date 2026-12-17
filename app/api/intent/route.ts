@@ -1,3 +1,4 @@
+import { consumeQuota, QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -12,28 +13,6 @@ export const runtime = 'nodejs';
 
 const jsonHeaders = { 'Cache-Control': 'no-store' };
 type LooseMouthMode = HostedMode;
-
-async function consumeQuota(actorKey: string, limit: number, windowSeconds: number) {
-  const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!SUPABASE_URL || !secret) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: false };
-  try {
-    const response = await fetch(new URL('/rest/v1/rpc/consume_inference_quota', SUPABASE_URL), {
-      method: 'POST',
-      headers: { apikey: secret, Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_actor_key: actorKey, p_limit: limit, p_window_seconds: windowSeconds }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    const data: unknown = await response.json();
-    const row = Array.isArray(data) ? data[0] : null;
-    if (!row || typeof row !== 'object') return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    const result = row as Record<string, unknown>;
-    return { allowed: result.allowed === true, remaining: Number(result.remaining ?? 0), resetAt: typeof result.reset_at === 'string' ? result.reset_at : null, configured: true };
-  } catch {
-    return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-  }
-}
 
 function error(message: string, status: number, extra?: Record<string, unknown>) {
   return NextResponse.json({ error: message, ...extra }, { status, headers: jsonHeaders });
@@ -172,8 +151,13 @@ export async function POST(request: NextRequest) {
   const tier = user ? await billingTier(user.id) : 'free';
   const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
-  const quota = await consumeQuota(actor, quotaLimit, quotaWindow);
-  if (!quota.configured) return error('Inference access is being configured. Please try again shortly.', 503);
+  const requestId = request.headers.get('idempotency-key');
+  if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+    return error('Invalid request identifier.', 400);
+  }
+  const quota = await consumeQuota(actor, quotaLimit, quotaWindow, requestId ?? undefined);
+  if (!quota) return error(QUOTA_UNAVAILABLE, 503);
+  if (quota.duplicate) return error('This request already counted toward your limit. Edit the message to start a new request.', 409);
   if (!quota.allowed) {
     const response = error(
       authenticated
