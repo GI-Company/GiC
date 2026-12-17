@@ -382,3 +382,28 @@ test('sign-out from an older tab clears a matching rotation but leaves a differe
     else assert.equal(b.h.storage.has(b.AUTH_STORAGE_KEY), false);
   }
 });
+
+test('restoring a workspace without Web Locks follows only same-account rotations', async () => {
+  const h = harness();
+  const { workspaceSession, saveBrowserSession } = h.load('lib/browser-session');
+  const previous = { access_token: 'original', refresh_token: 'initial', user: { id: 'first' } };
+  await saveBrowserSession(previous);
+  assert.equal(workspaceSession(previous), previous);
+  const rotated = { ...previous, access_token: 'new', refresh_token: 'next' };
+  await saveBrowserSession(rotated);
+  assert.equal(workspaceSession(previous)?.access_token, 'new');
+  for (const replacement of [{ ...rotated, user: { id: 'second' } }, { ...previous, user: undefined }, null]) {
+    await saveBrowserSession(replacement);
+    assert.equal(workspaceSession(previous), null);
+  }
+});
+
+test('a restored workspace cannot follow a rotation without a verified account match', async () => {
+  const h = harness();
+  const { AUTH_STORAGE_KEY, workspaceSession, saveBrowserSession } = h.load('lib/browser-session');
+  const previous = { access_token: 'original', refresh_token: 'initial' };
+  await saveBrowserSession({ ...previous, access_token: 'changed' });
+  assert.equal(workspaceSession(previous), null);
+  h.storage.set(AUTH_STORAGE_KEY, '{');
+  assert.throws(() => workspaceSession(previous), /Unable to read/);
+});

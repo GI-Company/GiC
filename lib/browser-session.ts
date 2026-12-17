@@ -108,3 +108,15 @@ export async function browserSession(renew?: AuthSession): Promise<AuthSession |
     if (pending?.request === request) pending = undefined;
   }
 }
+
+// Reconcile an already mounted workspace without starting a refresh or
+// transferring the current conversation to another account.
+export function workspaceSession(previous: AuthSession): AuthSession | null {
+  const current = readStored()?.session;
+  if (!current) return null;
+  if (previous.user?.id !== current.user?.id) return null;
+  if (current.access_token === previous.access_token && current.refresh_token === previous.refresh_token) {
+    return previous;
+  }
+  return sameAccount(previous, current) && current.refresh_token ? current : null;
+}

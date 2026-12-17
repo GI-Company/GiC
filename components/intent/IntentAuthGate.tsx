@@ -11,7 +11,7 @@ import IntentClient from '@/components/intent/IntentClient';
 import IntentMiniStudio from '@/components/intent/IntentMiniStudio';
 import IntentPwaControls from '@/components/intent/IntentPwaControls';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
-import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, clearBrowserSession, saveBrowserSession, type AuthSession } from '@/lib/browser-session';
+import { AUTH_STORAGE_KEY as STORAGE_KEY, browserSession, clearBrowserSession, saveBrowserSession, workspaceSession, type AuthSession } from '@/lib/browser-session';
 
 const refreshError = 'We could not refresh your session. Reload to retry or sign in again.';
 
@@ -136,6 +136,34 @@ export default function IntentAuthGate() {
     return () => { active = false; };
   }, [persist]);
 
+  useEffect(() => {
+    if (!session) return;
+    const reconcile = () => {
+      try {
+        const next = workspaceSession(session);
+        if (next !== session) setSession(current => current === session ? next : current);
+      } catch {
+        setSession(null);
+        setShowAuth(true);
+        setError(refreshError);
+      }
+    };
+    function onStorage(event: StorageEvent) {
+      if (event.key === STORAGE_KEY || event.key === null) reconcile();
+    }
+    function onVisibility() {
+      if (document.visibilityState === 'visible') reconcile();
+    }
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', reconcile);
+    document.addEventListener('visibilitychange', onVisibility);
+    reconcile();
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', reconcile);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [session]);
 
   useEffect(() => {
     if (!session?.refresh_token || !session.expires_at) return;
