@@ -17,10 +17,20 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
   const [error,setError] = useState('');
   const [attempt,setAttempt] = useState(0);
 
+  useEffect(() => {
+    if (state === 'allowed') return;
+    function rememberLink() {
+      try { rememberLabSettings(sessionStorage, window.location.hash); }
+      catch { /* Direct shared links still work without session storage. */ }
+    }
+    // A fragment-free sign-in return must preserve the pending handoff.
+    if (window.location.hash) rememberLink();
+    window.addEventListener('hashchange', rememberLink);
+    return () => window.removeEventListener('hashchange', rememberLink);
+  }, [state]);
+
   useEffect(()=>{
     let active=true;
-    try { rememberLabSettings(sessionStorage,window.location.hash); }
-    catch { /* Direct shared links still work without session storage. */ }
     setWorkspaceAnalytics(null);
     async function check() {
       try {

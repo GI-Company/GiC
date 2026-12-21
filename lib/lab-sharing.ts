@@ -23,7 +23,11 @@ export function parseLabSettings(hash: string): SharedLabSettings | null {
 }
 export function rememberLabSettings(storage: Store, hash: string, now = Date.now()) {
   const shared = parseLabSettings(hash);
-  if (shared) try { storage.setItem(key, JSON.stringify({ hash: labSettingsHash(shared), at: now })); } catch { /* Direct fragment still works. */ }
+  try {
+    // A replacement link must never fall back to a previously saved experiment.
+    storage.removeItem(key);
+    if (shared) storage.setItem(key, JSON.stringify({ hash: labSettingsHash(shared), at: now }));
+  } catch { /* Direct fragment still works. */ }
 }
 export function takeLabSettings(storage: Store, hash: string, now = Date.now()): SharedLabSettings | null {
   const direct = parseLabSettings(hash);

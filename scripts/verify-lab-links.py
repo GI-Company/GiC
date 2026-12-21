@@ -1,0 +1,66 @@
+"""Playwright against local standalone port 3971, with isolated entitlement fixtures."""
+import os
+
+from playwright.sync_api import expect, sync_playwright
+
+ORIGIN = 'http://127.0.0.1:3971'
+LAB = ORIGIN + '/virtual-lab/demo'
+LINK = '#lab=v1&tool=optics&exposure=25&laser=65&gain='
+
+
+def check(browser):
+    page = browser.new_page(viewport={'width': 1280, 'height': 860}, service_workers='block')
+    unexpected = []
+
+    def handle(route):
+        request = route.request
+        if request.method != 'GET':
+            unexpected.append(request.method)
+            route.abort()
+        elif request.url == ORIGIN + '/api/virtual-lab':
+            route.fulfill(json={'authorized': True, 'tier': 'researcher'})
+        elif request.url.startswith(ORIGIN + '/'):
+            route.continue_()
+        else:
+            route.abort()
+
+    page.route('**/*', handle)
+    page.goto(LAB + LINK + '2')
+    expect(page.get_by_role('button', name='Start free experiment')).to_be_visible()
+    heading = page.get_by_role('heading', name='Optical acquisition sandbox')
+    expect(page.get_by_text('Optical acquisition sandbox', exact=True)).to_have_count(0)
+    page.goto(LAB + LINK + '3')
+    page.wait_for_function("""() => JSON.parse(sessionStorage.getItem('gic-lab-share-v1'))?.hash.endsWith('gain=3')""")
+    # Model the round trip as a full navigation with no fragment on return.
+    page.goto(ORIGIN + '/virtual-lab')
+    page.evaluate("""() => localStorage.setItem('gic-loosemouth-session',
+        JSON.stringify({access_token: 'local-fixture'}))""")
+    page.goto(LAB)
+    expect(heading).to_be_visible()
+    gain = page.get_by_role('slider', name='Gain', exact=True)
+    expect(gain).to_have_value('3')
+    page.get_by_role('button', name='Back to overview').click()
+    expect(heading).to_be_hidden()
+    page.goto(LAB + LINK + '4')
+    expect(heading).to_be_visible()
+    expect(gain).to_have_value('4')
+    page.reload()
+    expect(heading).to_be_visible()
+    expect(gain).to_have_value('4')
+    page.goto(LAB + LINK + '999')
+    expect(page.get_by_text('This settings link is invalid', exact=False)).to_be_visible()
+    expect(gain).to_have_value('4')
+    expect(page.get_by_text('Session frames', exact=False)).to_have_count(0)
+    if unexpected:
+        raise AssertionError('Unexpected non-GET request')
+    page.close()
+    print('Guest gate, authorized deep link, navigation, invalid input and no automatic runs passed')
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        try:
+            check(browser)
+        finally:
+            browser.close()
