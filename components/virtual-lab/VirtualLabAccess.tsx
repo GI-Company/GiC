@@ -17,17 +17,19 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
   const [error,setError] = useState('');
   const [attempt,setAttempt] = useState(0);
 
+  const cockpitActive = state === 'allowed';
   useEffect(() => {
-    if (state === 'allowed') return;
+    if (cockpitActive) return;
     function rememberLink() {
-      try { rememberLabSettings(sessionStorage, window.location.hash); }
+      const hash = window.location.hash;
+      if (!hash) return; // A fragment-free sign-in return keeps the pending link.
+      try { rememberLabSettings(sessionStorage, hash); }
       catch { /* Direct shared links still work without session storage. */ }
     }
-    // A fragment-free sign-in return must preserve the pending handoff.
-    if (window.location.hash) rememberLink();
+    rememberLink();
     window.addEventListener('hashchange', rememberLink);
     return () => window.removeEventListener('hashchange', rememberLink);
-  }, [state]);
+  }, [cockpitActive]);
 
   useEffect(()=>{
     let active=true;

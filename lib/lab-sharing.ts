@@ -22,6 +22,7 @@ export function parseLabSettings(hash: string): SharedLabSettings | null {
   } catch { return null; }
 }
 export function rememberLabSettings(storage: Store, hash: string, now = Date.now()) {
+  if (!hash) return;
   const shared = parseLabSettings(hash);
   try {
     // A replacement link must never fall back to a previously saved experiment.

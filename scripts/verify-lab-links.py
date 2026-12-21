@@ -25,12 +25,27 @@ def check(browser):
             route.abort()
 
     page.route('**/*', handle)
+    # Count writes across the checking-to-guest transition without changing time.
+    page.add_init_script("""
+        window.linkWrites = 0;
+        const save = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+            if (key === 'gic-lab-share-v1') window.linkWrites++;
+            return save.call(this, key, value);
+        };
+    """)
     page.goto(LAB + LINK + '2')
     expect(page.get_by_role('button', name='Start free experiment')).to_be_visible()
     heading = page.get_by_role('heading', name='Optical acquisition sandbox')
     expect(page.get_by_text('Optical acquisition sandbox', exact=True)).to_have_count(0)
+    if page.evaluate('window.linkWrites') != 1:
+        raise AssertionError('Access resolution reset the link expiry')
     page.goto(LAB + LINK + '3')
     page.wait_for_function("""() => JSON.parse(sessionStorage.getItem('gic-lab-share-v1'))?.hash.endsWith('gain=3')""")
+    page.evaluate("""() => new Promise(resolve => {
+        window.addEventListener('hashchange', () => resolve(true), {once: true});
+        window.location.hash = '';
+    })""")
     # Model the round trip as a full navigation with no fragment on return.
     page.goto(ORIGIN + '/virtual-lab')
     page.evaluate("""() => localStorage.setItem('gic-loosemouth-session',
