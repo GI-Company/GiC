@@ -67,9 +67,10 @@ def check(browser):
     verify.click()
     page.wait_for_function('!!window.pendingDigest')
     expect(verify).to_be_disabled()
-    duration.fill(initial)
+    # A fresh run must discard pending verification even with identical inputs.
     run.click()
     expect(export).to_be_visible()
+    expect(verify).to_be_enabled()
     finish_digest(page)
     matched = page.get_by_text('Local payload matches hash', exact=True)
     expect(matched).to_have_count(0)
