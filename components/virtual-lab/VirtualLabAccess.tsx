@@ -17,10 +17,22 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
   const [error,setError] = useState('');
   const [attempt,setAttempt] = useState(0);
 
+  const cockpitActive = state === 'allowed';
+  useEffect(() => {
+    if (cockpitActive) return;
+    function rememberLink() {
+      const hash = window.location.hash;
+      if (!hash) return; // A fragment-free sign-in return keeps the pending link.
+      try { rememberLabSettings(sessionStorage, hash); }
+      catch { /* Direct shared links still work without session storage. */ }
+    }
+    rememberLink();
+    window.addEventListener('hashchange', rememberLink);
+    return () => window.removeEventListener('hashchange', rememberLink);
+  }, [cockpitActive]);
+
   useEffect(()=>{
     let active=true;
-    try { rememberLabSettings(sessionStorage,window.location.hash); }
-    catch { /* Direct shared links still work without session storage. */ }
     setWorkspaceAnalytics(null);
     async function check() {
       try {

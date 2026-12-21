@@ -65,7 +65,13 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  const [shareError,setShareError]=useState('');
  useEffect(()=>{
   function apply(value:SharedLabSettings|null){
-   if(value){setShared(value);setTab(value.tool==='rho'?'rhodopsin':'optics');setShareError('');}
+   if(value){
+    const target = value.tool === 'rho' ? 'rhodopsin' : 'optics';
+    setShared(value);
+    setTab(target);
+    onTabChange?.(target);
+    setShareError('');
+   }
    else if(window.location.hash.startsWith('#lab='))setShareError('This settings link is invalid or unsupported. Your current settings have not been changed.');
   }
   let value;try{value=takeLabSettings(sessionStorage,window.location.hash);}catch{value=parseLabSettings(window.location.hash);}
@@ -74,7 +80,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   const onHash=()=>apply(parseLabSettings(window.location.hash));
   window.addEventListener('hashchange',onHash);
   return()=>window.removeEventListener('hashchange',onHash);
- },[]);
+ },[onTabChange]);
  const [ledgerRevision,setLedgerRevision]=useState(0);
  const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[spectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
  const [instrument,setInstrument]=useState<InstrumentImport|null>(null),[filename,setFilename]=useState(''),[fileHash,setFileHash]=useState(''),[channel,setChannel]=useState(''),[instrumentError,setInstrumentError]=useState('');
