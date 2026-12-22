@@ -38,13 +38,16 @@ export async function consumeQuota(actorKey: string, limit: number, windowSecond
     // The RPC returns one decision. Only an explicit denial means the limit was reached.
     if (!Array.isArray(data) || data.length !== 1 || !data[0] || typeof data[0] !== 'object') return unavailable('malformed');
     const { allowed, remaining, reset_at: resetAt, duplicate } = data[0] as Record<string, unknown>;
-    if (intentRequestId) {
-      if (duplicate === true && allowed === false) return { duplicate: true, allowed: false, remaining: 0, resetAt: null };
-      if (duplicate !== false) return unavailable('malformed');
+    if (!isQuotaReset(resetAt)) return unavailable('malformed');
+    // Only the keyed RPC returns a duplicate flag. A replay carries an
+    // expiry and no fresh counter decision.
+    if (intentRequestId && duplicate === true) {
+      if (allowed !== false || remaining !== null) return unavailable('malformed');
+      return { duplicate: true, allowed: false, remaining: 0, resetAt: null };
     }
+    if (intentRequestId ? duplicate !== false : duplicate !== undefined) return unavailable('malformed');
     if (typeof allowed !== 'boolean' || typeof remaining !== 'number' || !Number.isInteger(remaining)) return unavailable('malformed');
     if (remaining < 0 || remaining >= limit || (!allowed && remaining !== 0)) return unavailable('malformed');
-    if (!isQuotaReset(resetAt)) return unavailable('malformed');
     return { duplicate: false, allowed, remaining, resetAt };
   } catch (error) {
     const name = error && typeof error === 'object' && 'name' in error ? error.name : null;

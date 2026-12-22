@@ -260,7 +260,7 @@ test('a lost quota response never falls back to another increment or authorizes 
   const {post, calls} = harness({claim: input => {
     requests.push(input);
     if (requests.length === 1) throw Error('response lost');
-    return Response.json([{duplicate:true, allowed:false, remaining:null}]);
+    return Response.json([{duplicate:true, allowed:false, remaining:null, reset_at:'2030-01-01T00:00:00Z'}]);
   }});
   const requestId = crypto.randomUUID();
   assert.equal((await post({message:'Hello'}, {requestId:'invalid'})).status, 400);
@@ -400,7 +400,7 @@ test('session failures cannot move a signed-in retry onto guest quota', async ()
       const duplicate = claims.some(c => c.p_actor_key === claim.p_actor_key && c.p_request_id === claim.p_request_id);
       claims.push(claim);
       if (claims.length === 1) throw Error('lost response');
-      return Response.json([{duplicate, allowed:false, remaining:0, reset_at:'2030-01-01T00:00:00Z'}]);
+      return Response.json([{duplicate, allowed:false, remaining:duplicate ? null : 0, reset_at:'2030-01-01T00:00:00Z'}]);
     }
     calls.push(path);
     throw Error('Unexpected downstream call');
@@ -429,9 +429,9 @@ for (const allowed of [true, false]) {
   test(`malformed reset times invalidate quota decisions with allowed=${allowed}`, async () => {
     for (const reset_at of ['0', '2030-01-01', '2030-01-01T00:00:00', '2030-02-29T12:00:00Z',
       '2030-01-01T24:00:00Z', '2030-01-01T00:00:00+24:00', '2030-01-01T00:00:00Z\n']) {
-      const reply = () => Response.json([{allowed, remaining:0, reset_at, duplicate:false}]);
+      const decision = {allowed, remaining:0, reset_at};
       for (const requestId of [undefined, crypto.randomUUID()]) {
-        const {post, calls} = harness({quotaReply:reply, claim:reply, replies:[{content:'Hello'}]});
+        const {post, calls} = harness({quotaReply:() => Response.json([decision]), claim:() => Response.json([{...decision, duplicate:false}]), replies:[{content:'Hello'}]});
         const result = await post({message:'Hello'}, {requestId});
         assert.equal(result.status, 503, reset_at);
         assert.equal(result.headers.get('x-ratelimit-reset'), null);
@@ -448,4 +448,27 @@ test('quota reset preserves PostgreSQL precision and local calendar date across 
     assert.equal(result.status, 429);
     assert.equal(result.headers.get('x-ratelimit-reset'), reset_at);
   }
+});
+
+test('INTENT reports a counted retry only for a complete quota receipt', async () => {
+  const receipt = {duplicate:true, allowed:false, remaining:null, reset_at:'2030-01-01T00:00:00.123456+00:00'};
+  for (const fields of [{reset_at:undefined}, {reset_at:null}, {reset_at:'0'}, {remaining:undefined}, {remaining:0}, {remaining:1}]) {
+    const {post, calls} = harness({claim:() => Response.json([{...receipt, ...fields}])});
+    const response = await post({message:'Hello'}, {requestId:crypto.randomUUID()});
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /may have counted/i);
+    assert.equal(calls.length, 0);
+  }
+  const {post, calls} = harness({claim:() => Response.json([receipt])});
+  assert.equal((await post({message:'Hello'}, {requestId:crypto.randomUUID()})).status, 409);
+  assert.equal(calls.length, 0);
+});
+
+test('a duplicate marker cannot authorize a legacy inference request', async () => {
+  const {post, calls} = harness({
+    quotaReply:() => Response.json([{duplicate:true, allowed:true, remaining:1, reset_at:'2030-01-01T00:00:00Z'}]),
+    replies:[{content:'Hello'}],
+  });
+  assert.equal((await post({message:'Hello'})).status, 503);
+  assert.equal(calls.length, 0);
 });

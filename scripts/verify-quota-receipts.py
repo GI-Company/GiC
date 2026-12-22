@@ -116,7 +116,9 @@ def exercise(connect, postgrest):
         with ThreadPoolExecutor(max_workers=12) as pool:
             results = list(pool.map(compete, range(12)))
         assert sum(row[0] for row in results) == 1
-        assert sum(row[3] and not row[0] for row in results) == 11
+        reset_at = next(row[2] for row in results if row[0])
+        assert reset_at is not None
+        assert results.count((False, None, reset_at, True)) == 11
         print('12 concurrent claims, 1 authorization, 11 duplicates')
 
         def claim(actor='fixture-actor', operation='chat', request=key):
