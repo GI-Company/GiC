@@ -41,40 +41,49 @@ function csvHeader(line:string){
   if(seen.has(name))throw new Error('Duplicate CSV column "' + name + '". Rename or remove the duplicate before importing.');
   seen.add(name);
  }
- const aliases=columnGroups.filter(group=>group.filter(key=>seen.has(key)).length>1);
- return {header,aliases};
+ return header;
 }
 
-// Sparse exports can alternate between aliases. Never choose between competing values.
-function csvRow(line:string, schema:ReturnType<typeof csvHeader>){
+function csvRow(line:string, header:string[]){
  const cols=parseCSVLine(line);
- if(cols.length!==schema.header.length)throw new Error('Invalid CSV column count.');
- const row=Object.fromEntries(schema.header.map((key,j)=>[key,cols[j]]));
- for(const group of schema.aliases){
-  const populated=group.filter(key=>row[key]);
-  if(populated.length>1)throw new Error('Ambiguous CSV reading.');
-  if(populated.length===1)row[group[0]]=row[populated[0]];
+ if(cols.length!==header.length)throw new Error('Invalid CSV column count.');
+ return Object.fromEntries(header.map((key,j)=>[key,cols[j]]));
+}
+
+// Sparse exports can alternate between aliases. Zero is a populated field.
+function normalizeReading(row:Record<string,unknown>){
+ for(const group of columnGroups){
+  let selected:unknown;
+  for(const key of group){
+   const field=row[key];
+   if(field==null || (typeof field==='string' && !field.trim()))continue;
+   if(selected!==undefined || !(typeof field==='string' || (typeof field==='number' && Number.isFinite(field))))return false;
+   selected=field;
+  }
+  row[group[0]]=selected;
  }
- return row;
+ return true;
 }
 export function parseInstrumentText(text:string,filename:string):InstrumentImport{
  if(!text.trim()||text.length>2000000)throw new Error('Select a nonempty data file no larger than 2 MB.');
  if(!/\.(csv|jsonl)$/i.test(filename))throw new Error('Supported formats: CSV or JSONL.');
  const csv=/\.csv$/i.test(filename),lines=text.split(/\r?\n/).filter(Boolean);
- if(lines.length>12001)throw new Error('Maximum 12,000 rows per import.');
+ if(lines.length>(csv?12001:12000))throw new Error('Maximum 12,000 rows per import.');
  const schema=csv?csvHeader(lines[0]):null;
- const readings:Reading[]=[];let rejected=0;
+ const readings:Reading[]=[];let rejected=0, invalidFields=false;
  for(let i=csv?1:0;i<lines.length;i++){
   try{
    const data:unknown=schema?csvRow(lines[i],schema):JSON.parse(lines[i]);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
-   const row=data as Record<string,unknown>,value=numeric(row,keys);
+   const row=data as Record<string,unknown>;
+   if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
+   const value=numeric(row,keys);
    if(value===null){rejected++;continue;}
    const time=numeric(row,timeKeys)??readings.length;
    readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
- if(!readings.length && schema?.aliases.length)throw new Error('No valid readings. Use one measurement, time, channel and unit per row.');
+ if(!readings.length && invalidFields)throw new Error('No valid readings. Use one measurement, time, channel and unit per row. Supply each as text or a finite number.');
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
  return {format:csv?'CSV':'JSONL',readings,rejected,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
 }

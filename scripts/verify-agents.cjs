@@ -160,6 +160,27 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument JSONL preserves sparse aliases and rejects competing or structured fields',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const rows=[{value:0,voltage:998},{value:1,t:0,time:1},{value:2,channel:'A',sensor:'B'},
+  {value:3,unit:'V',units:'mV'},{value:4,channel:{}},{value:5,units:['V']},
+  {value:null,reading:0,time:' ',t:0,channel:'',sensor:0,unit:null,units:'mV'},
+  {value:'2',channel:'A',unit:'V',metadata:{source:'probe'}}];
+ const result=parseInstrumentText(rows.map(row=>JSON.stringify(row)).join('\n'),'probe.jsonl');
+ assert.equal(result.rejected,6);
+ assert.deepEqual(Array.from(result.readings,r=>[r.index,r.value,r.time,r.channel,r.unit]),[[0,0,0,'0','mV'],[1,2,1,'A','V']]);
+ assert.throws(()=>parseInstrumentText('{"value":0,"signal":2}','probe.jsonl'),/one measurement/);
+});
+
+test('Instrument row limit excludes only the CSV header',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ for(const [file,header,row] of [['probe.csv','value\n','0\n'],['probe.jsonl','','{"value":0}\n']]){
+  const full=header+row.repeat(12000);
+  assert.equal(parseInstrumentText(full,file).readings.length,12000);
+  assert.throws(()=>parseInstrumentText(full+row,file),/12,000/);
+ }
+});
+
 test('Instrument CSV rejects duplicate measurement headers before any reading is overwritten',()=>{
  const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
  for(const name of ['value','voltage','time','elapsed_seconds','channel','sensor','unit','units']){
