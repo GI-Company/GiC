@@ -387,5 +387,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return error(lastMessage, lastStatus === 429 ? 503 : lastStatus);
+  // The turn was claimed before contacting Groq. Forwarding a provider 4xx
+  // as a client error can discard the retry key and charge a second turn.
+  return error(lastMessage, lastStatus === 429 ? 503 : 502);
 }

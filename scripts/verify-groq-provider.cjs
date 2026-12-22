@@ -43,7 +43,8 @@ function harness({tier = 'free', replies = [], quotaAllowed = true, quotaReply, 
       assert.equal(init.headers.Authorization, 'Bearer fake-preview-key');
       calls.push(JSON.parse(init.body));
       assert.ok(replies.length, 'unexpected inference call');
-      return response(replies.shift());
+      const reply = replies.shift();
+      return reply instanceof Response ? reply : response(reply);
     }
     assert.equal(url.hostname, 'supabase.example');
     if (url.pathname === '/auth/v1/user') return Response.json({id:'preview-user',email_confirmed_at:'2026-11-01'});
@@ -471,4 +472,29 @@ test('a duplicate marker cannot authorize a legacy inference request', async () 
   });
   assert.equal((await post({message:'Hello'})).status, 503);
   assert.equal(calls.length, 0);
+});
+
+test('provider rejection after a quota claim cannot spend another turn on an identical retry', async () => {
+  for (const status of [400, 401, 403, 409, 429]) {
+    const receipts = new Set();
+    const {post, calls} = harness({
+      replies:[new Response('private provider detail', {status}), {content:'Unexpected replay'}],
+      claim:({p_request_id}) => {
+        const duplicate = receipts.has(p_request_id);
+        receipts.add(p_request_id);
+        return Response.json([{duplicate, allowed:!duplicate, remaining:duplicate ? null : 1, reset_at:'2030-01-01T00:00:00Z'}]);
+      },
+    });
+    const sender = load('lib/intent-request.ts', {}, (_, init) =>
+      post(JSON.parse(init.body), {requestId:init.headers['Idempotency-Key']})
+    ).createIntentSender();
+    const body = JSON.stringify({message:'Hello'});
+    const first = await sender.post(body);
+    const retry = await sender.post(body);
+    assert.equal(receipts.size, 1, 'quota claims for provider status ' + status);
+    assert.equal(calls.length, 1);
+    assert.equal(first.response.status, status === 429 ? 503 : 502);
+    assert.doesNotMatch(JSON.stringify(first.data), /private provider detail/);
+    assert.equal(retry.response.status, 409);
+  }
 });
