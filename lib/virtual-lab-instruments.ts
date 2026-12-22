@@ -70,7 +70,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  const csv=/\.csv$/i.test(filename),lines=text.split(/\r?\n/).filter(Boolean);
  if(lines.length>(csv?12001:12000))throw new Error('Maximum 12,000 rows per import.');
  const schema=csv?csvHeader(lines[0]):null;
- const readings:Reading[]=[];let rejected=0, invalidFields=false;
+ const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false;
  for(let i=csv?1:0;i<lines.length;i++){
   try{
    const data:unknown=schema?csvRow(lines[i],schema):JSON.parse(lines[i]);
@@ -79,10 +79,14 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
    const value=numeric(row,keys);
    if(value===null){rejected++;continue;}
-   const time=numeric(row,timeKeys)??readings.length;
+   // Only absent times may fall back to the accepted reading index.
+   const parsedTime=numeric(row,timeKeys);
+   if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;rejected++;continue;}
+   const time=parsedTime??readings.length;
    readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
+ if(!readings.length && invalidTime)throw new Error('No valid readings. Use finite numeric times or leave time blank for sample order.');
  if(!readings.length && invalidFields)throw new Error('No valid readings. Use one measurement, time, channel and unit per row. Supply each as text or a finite number.');
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
  return {format:csv?'CSV':'JSONL',readings,rejected,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
