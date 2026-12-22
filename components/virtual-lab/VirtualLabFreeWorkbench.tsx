@@ -8,6 +8,16 @@ const choices:Record<SweepParameter,number[]>={
   concentration:[0,1,5], mrna_decay:[0.1,0.5,1], translation:[0.5,2,5], protein_decay:[0.05,0.1,0.5],
 };
 const palette=['#2563eb','#059669','#d97706','#7c3aed','#dc2626'];
+function evidenceReport({ payload, sha256 }: Evidence) {
+  return [
+    experimentReport(payload.protocol, payload.runs),
+    '## Match this report to Evidence JSON',
+    'Model: `'+payload.model+'`',
+    'Payload SHA-256: `'+sha256+'`',
+    'Compare this value with the sha256 field in Evidence JSON. It identifies the canonical simulation payload, not the Markdown file or its author.',
+  ].join('\n\n');
+}
+
 function download(filename:string,mime:string,data:string){
   const url=URL.createObjectURL(new Blob([data],{type:mime}));
   const link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();
@@ -118,7 +128,7 @@ export default function VirtualLabFreeWorkbench(){
         </div>
         <div className="mt-5 flex flex-wrap gap-3">
           <button onClick={()=>download('virtual-lab-free-simulation.json','application/json',JSON.stringify(evidence,null,2))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Evidence JSON</button>
-          <button onClick={()=>download('virtual-lab-free-report.md','text/markdown',experimentReport(evidence.payload.protocol,runs))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Report Markdown</button>
+          <button onClick={()=>download('virtual-lab-free-report.md','text/markdown',evidenceReport(evidence))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Report Markdown</button>
         </div>
       </>}
       <p className="mt-6 text-xs leading-6 text-slate-500">{LAB_LIMITATIONS}</p>

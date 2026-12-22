@@ -60,7 +60,15 @@ def check(browser):
         raise AssertionError('Export does not match the current input')
     with page.expect_download() as report:
         page.get_by_role('button', name='Report Markdown').click()
-    if f'**SIMULATED** · {edited} hours ·' not in report.value.path().read_text():
+    markdown = report.value.path().read_text()
+    sections = markdown.split('\n\n')
+    if sections[-4:-1] != [
+        '## Match this report to Evidence JSON',
+        f"Model: `{bundle['payload']['model']}`",
+        f"Payload SHA-256: `{bundle['sha256']}`",
+    ]:
+        raise AssertionError('Markdown must identify the model and matching JSON payload')
+    if f'**SIMULATED** · {edited} hours ·' not in markdown:
         raise AssertionError('Report does not match the exported protocol')
 
     pause_next_digest(page)
