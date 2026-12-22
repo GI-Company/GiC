@@ -17,8 +17,8 @@ export function createIntentSender() {
         body,
       });
       const data = await response.json();
-      // A lost response or a server error may follow a committed claim.
-      if (pending === request && response.status < 500 && response.status !== 409) pending = null;
+      // Keep the original ID across session refresh after a potentially committed claim.
+      if (pending === request && response.status < 500 && response.status !== 401 && response.status !== 409) pending = null;
       return { response, data };
     },
   };

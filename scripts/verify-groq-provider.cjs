@@ -379,3 +379,48 @@ test('missing Groq configuration leaves quota and the retry identifier unused', 
     assert.equal(restored.calls.length, 1);
   }
 });
+
+test('session failures cannot move a signed-in retry onto guest quota', async () => {
+  const claims = [];
+  const ids = [];
+  const calls = [];
+  let authStatus = 200;
+  const env = {NEXT_PUBLIC_SUPABASE_URL:'https://supabase.example', SUPABASE_SECRET_KEY:crypto.randomUUID(), GROQ_API:'fixture'};
+  const route = load('app/api/intent/route.ts', env, async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/v1/user') {
+      if (authStatus === 0) throw Error('offline');
+      if (authStatus === 204) return Response.json({});
+      if (authStatus !== 200) return new Response(null, {status:authStatus});
+      return Response.json({id:'fixture', email_confirmed_at:'2026-01-01'});
+    }
+    if (path.endsWith('/loosemouth_billing_entitlements')) return Response.json([]);
+    if (path.endsWith('/consume_inference_quota_once')) {
+      const claim = JSON.parse(init.body);
+      const duplicate = claims.some(c => c.p_actor_key === claim.p_actor_key && c.p_request_id === claim.p_request_id);
+      claims.push(claim);
+      if (claims.length === 1) throw Error('lost response');
+      return Response.json([{duplicate, allowed:false, remaining:0, reset_at:'2030-01-01T00:00:00Z'}]);
+    }
+    calls.push(path);
+    throw Error('Unexpected downstream call');
+  });
+  const sender = load('lib/intent-request.ts', {}, async (_, init) => {
+    ids.push(init.headers['Idempotency-Key']);
+    return route.POST(new NextRequest(endpoint, init));
+  }).createIntentSender();
+  const send = token => sender.post(JSON.stringify({message:'Hello'}), token);
+  assert.equal((await send('initial')).response.status, 503);
+  for (const [status, expected] of [[401,401],[403,401],[503,503],[0,503],[204,503]]) {
+    authStatus = status;
+    const {response} = await send('expired');
+    assert.equal(response.status, expected);
+    assert.equal(response.headers.get('x-ratelimit-remaining'), null);
+    assert.equal(claims.length, 1);
+  }
+  authStatus = 200;
+  assert.equal((await send('refreshed')).response.status, 409);
+  assert.equal(new Set(ids).size, 1);
+  assert.equal(claims.length, 2);
+  assert.deepEqual(calls, []);
+});

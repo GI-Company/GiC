@@ -18,21 +18,27 @@ function error(message: string, status: number, extra?: Record<string, unknown>)
   return NextResponse.json({ error: message, ...extra }, { status, headers: jsonHeaders });
 }
 
-async function authenticatedUser(request: NextRequest): Promise<{ id: string; email?: string } | null> {
+type IntentSession = { id: string } | 'invalid' | 'unavailable' | null;
+
+async function intentSession(request: NextRequest): Promise<IntentSession> {
   const authorization = request.headers.get('authorization');
-  if (!authorization?.startsWith('Bearer ')) return null;
+  if (authorization === null) return null;
+  if (!/^Bearer +\S+$/i.test(authorization)) return 'invalid';
   try {
     const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: authorization },
       cache: 'no-store',
       signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) return null;
-    const user = await response.json() as { id?: string; email?: string; email_confirmed_at?: string | null };
-    if (!user.id || !user.email_confirmed_at) return null;
-    return { id: user.id, email: user.email };
+    if (response.status === 401 || response.status === 403) return 'invalid';
+    if (!response.ok) return 'unavailable';
+    const user = await response.json() as { id?: unknown; email_confirmed_at?: unknown };
+    if (typeof user?.id !== 'string' || !user.id.trim()) return 'unavailable';
+    if (user.email_confirmed_at === null) return 'invalid';
+    if (typeof user.email_confirmed_at !== 'string' || !user.email_confirmed_at) return 'unavailable';
+    return { id: user.id };
   } catch {
-    return null;
+    return 'unavailable';
   }
 }
 
@@ -113,11 +119,11 @@ function validImageUrl(value: unknown): string | null {
 }
 
 export async function GET(request: NextRequest) {
-  const user = await authenticatedUser(request);
+  const user = await intentSession(request);
   if (!getGroqKey()) return error('LooseMouth hosted inference is not configured yet.', 503);
   return NextResponse.json({
     models: ['fast', 'medium', 'enhanced'] as LooseMouthMode[],
-    authenticated: Boolean(user),
+    authenticated: user !== null && typeof user === 'object',
     anonymousLimit: 5,
     multimodal: true,
     provider: 'groq',
@@ -149,7 +155,10 @@ export async function POST(request: NextRequest) {
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (!message || message.length > 4000) return error('Message must contain 1–4000 characters.', 400);
 
-  const user = await authenticatedUser(request);
+  // A supplied session must never fall back to a different quota actor on retry.
+  const user = await intentSession(request);
+  if (user === 'invalid') return error('Your session is no longer valid. Sign in again.', 401);
+  if (user === 'unavailable') return error('We could not verify your session. Try again shortly.', 503);
   const authenticated = Boolean(user);
   const actor = authenticated
     ? `user:${createHash('sha256').update(user!.id).digest('hex')}`
