@@ -160,6 +160,19 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument imports distinguish missing times from malformed times',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const csv='value,time\n9,broken\n3,0\n4, \n5,-0.25\n6,1e999';
+ const jsonl=[{value:9,t:'Infinity'},{value:3,elapsed:0},{value:4,time:null},
+  {value:5,timestamp_seconds:'-0.25'},{value:6,elapsed_seconds:'invalid'}].map(row=>JSON.stringify(row)).join('\n');
+ for(const [file,input] of [['probe.csv',csv],['probe.jsonl',jsonl]]){
+  const result=parseInstrumentText(input,file);
+  assert.equal(result.rejected,2);
+  assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.index]),[[3,0,0],[4,1,1],[5,-0.25,2]]);
+ }
+ assert.throws(()=>parseInstrumentText('value,t\n1,NaN','probe.csv'),/finite numeric times/);
+});
+
 test('Instrument JSONL preserves sparse aliases and rejects competing or structured fields',()=>{
  const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
  const rows=[{value:0,voltage:998},{value:1,t:0,time:1},{value:2,channel:'A',sensor:'B'},
