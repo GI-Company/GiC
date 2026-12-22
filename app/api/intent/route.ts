@@ -155,6 +155,15 @@ export async function POST(request: NextRequest) {
   if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
     return error('Invalid request identifier.', 400);
   }
+  // Reject unsupported requests before consuming a turn or creating a receipt.
+  const searchRequested = body.search === true || body.search === 'true';
+  const workspaceTier = body.workspace_agent === true ? tier : null;
+  if (workspaceTier === 'free') return error('Workspace agent actions require Paid or Enhanced access.', 403);
+  if (workspaceTier && (searchRequested || body.image_url)) return error('Turn off web search and remove image attachments for workspace agent mode.', 400);
+  const imageUrl = body.image_url == null ? null : validImageUrl(body.image_url);
+  if (body.image_url != null && !imageUrl) return error('Image must be a supported HTTPS URL or JPEG/PNG/WebP data URL.', 400);
+  if (searchRequested && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
+
   const quota = await consumeQuota(actor, quotaLimit, quotaWindow, requestId ?? undefined);
   if (!quota) return error(QUOTA_UNAVAILABLE, 503);
   if (quota.duplicate) return error('This request already counted toward your limit. Edit the message to start a new request.', 409);
@@ -175,11 +184,9 @@ export async function POST(request: NextRequest) {
   const groqKey = getGroqKey();
   if (!groqKey) return error('LooseMouth hosted inference is not configured yet.', 503);
 
-  if (body.workspace_agent === true) {
-    if (tier === 'free') return error('Workspace agent actions require Paid or Enhanced access.', 403);
-    if (body.search === true || body.image_url) return error('Turn off web search and remove image attachments for workspace agent mode.', 400);
+  if (workspaceTier) {
     try {
-      const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier });
+      const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier: workspaceTier });
       const response = NextResponse.json({ session_id: typeof body.session_id === 'string' ? body.session_id : randomUUID(), answer: agent.answer, workspace_action: agent.action, activity: agent.activity, sources: [], warning: null, mode: 'fast', provider: 'groq' }, { headers: jsonHeaders });
       response.headers.set('X-RateLimit-Limit', String(quotaLimit));
       response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
@@ -190,16 +197,12 @@ export async function POST(request: NextRequest) {
 
   const requestedMode = modeFrom(body.model ?? body.mode);
   const mode: LooseMouthMode = tier === 'enhanced' ? requestedMode : requestedMode === 'enhanced' ? 'medium' : requestedMode;
-  const searchRequested = body.search === true || body.search === 'true';
   const searchEnabled = searchRequested && !isSearchOptionalGreeting(message);
   const searchDepth = body.search_depth === 'deep' ? 'deep' : 'quick';
   const dataCollectionEnabled = tier === 'free' || body.data_collection_enabled !== false;
-  const imageUrl = body.image_url == null ? null : validImageUrl(body.image_url);
-  if (body.image_url != null && !imageUrl) return error('Image must be a supported HTTPS URL or JPEG/PNG/WebP data URL.', 400);
 
   const mathRoute = routeMathIntent(message);
   const routedMessage = mathRoute.intent === 'math' ? buildCalculatorAgentMessage(message, mathRoute) : message;
-  if (searchRequested && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
   const plan = planAgent({ message, mode, tier, authenticated, search: searchRequested, deep: searchDepth === 'deep', image: Boolean(imageUrl), math: mathRoute.intent === 'math', greeting: isSearchOptionalGreeting(message) });
   const history = boundedContext(body.conversation_context, message, mode === 'fast' ? 4000 : 6000);
   const modeModel = groqModelForMode(plan.mode);

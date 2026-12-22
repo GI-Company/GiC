@@ -303,3 +303,27 @@ test('INTENT reuses the pending key across network errors, server errors and dup
   assert.equal(new Set(ids.slice(0, 4)).size, 1);
   assert.equal(new Set(ids).size, 4);
 });
+
+test('invalid attachments and incompatible modes never spend guest or account quota', async () => {
+  for (const authenticated of [false, true]) {
+    for (const requestId of [undefined, crypto.randomUUID()]) {
+      let claims = 0;
+      const record = () => {
+        claims++;
+        return Response.json([{allowed:true,remaining:1,reset_at:'2030-01-01T00:00:00Z',duplicate:false}]);
+      };
+      const {post, calls} = harness({tier:'paid', quotaReply:record, claim:record});
+      for (const [body, status] of [
+        [{image_url:'invalid'}, 400],
+        [{image_url:'data:image/png;base64,AAAA', search:true}, 400],
+        [{image_url:'data:image/png;base64,AAAA', search:'true'}, 400],
+        [{workspace_agent:true, search:true}, authenticated ? 400 : 403],
+      ]) {
+        const result = await post({message:'Inspect this image', ...body}, {authenticated, requestId});
+        assert.equal(result.status, status);
+      }
+      assert.equal(claims, 0);
+      assert.equal(calls.length, 0);
+    }
+  }
+});
