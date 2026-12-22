@@ -55,12 +55,13 @@ def check(browser):
     run.click()
     with page.expect_download() as download:
         export.click()
-    bundle = json.loads(download.value.path().read_text())
+    evidence_text = download.value.path().read_text(encoding='utf-8')
+    bundle = json.loads(evidence_text)
     if bundle['payload']['protocol']['duration'] != int(edited):
         raise AssertionError('Export does not match the current input')
     with page.expect_download() as report:
         page.get_by_role('button', name='Report Markdown').click()
-    markdown = report.value.path().read_text()
+    markdown = report.value.path().read_text(encoding='utf-8')
     sections = markdown.split('\n\n')
     if sections[-4:-1] != [
         '## Match this report to Evidence JSON',
@@ -70,6 +71,36 @@ def check(browser):
         raise AssertionError('Markdown must identify the model and matching JSON payload')
     if f'**SIMULATED** · {edited} hours ·' not in markdown:
         raise AssertionError('Report does not match the exported protocol')
+
+    # Fail each download stage once. Both formats must remain available locally.
+    page.evaluate("""() => {
+        const create = URL.createObjectURL;
+        URL.createObjectURL = function () {
+            URL.createObjectURL = create;
+            throw new Error('Object URLs unavailable');
+        };
+    }""")
+    export.click()
+    fallback = page.get_by_role('textbox', name='Copy export text')
+    expect(fallback).to_be_visible()
+    if fallback.input_value() != evidence_text:
+        raise AssertionError('Fallback JSON differs from the downloaded evidence')
+    page.evaluate("""() => {
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+            HTMLAnchorElement.prototype.click = click;
+            throw new Error('Download blocked');
+        };
+    }""")
+    page.get_by_role('button', name='Report Markdown').click()
+    if fallback.input_value() != markdown:
+        raise AssertionError('Fallback Markdown differs from the downloaded report')
+    expect(page.locator('a[download="virtual-lab-free-report.md"]')).to_have_count(0)
+    with page.expect_download() as retry:
+        export.click()
+    expect(fallback).to_have_count(0)
+    if retry.value.path().read_text(encoding='utf-8') != evidence_text:
+        raise AssertionError('Retry changed the evidence')
 
     pause_next_digest(page)
     verify.click()
