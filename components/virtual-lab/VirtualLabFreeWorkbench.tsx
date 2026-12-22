@@ -8,11 +8,16 @@ const choices:Record<SweepParameter,number[]>={
   concentration:[0,1,5], mrna_decay:[0.1,0.5,1], translation:[0.5,2,5], protein_decay:[0.05,0.1,0.5],
 };
 const palette=['#2563eb','#059669','#d97706','#7c3aed','#dc2626'];
-function download(filename:string,mime:string,data:string){
-  const url=URL.createObjectURL(new Blob([data],{type:mime}));
-  const link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),500);
+function evidenceReport({ payload, sha256 }: Evidence) {
+  return [
+    experimentReport(payload.protocol, payload.runs),
+    '## Match this report to Evidence JSON',
+    'Model: `'+payload.model+'`',
+    'Payload SHA-256: `'+sha256+'`',
+    'Compare this value with the sha256 field in Evidence JSON. It identifies the canonical simulation payload, not the Markdown file or its author.',
+  ].join('\n\n');
 }
+
 export default function VirtualLabFreeWorkbench(){
   const [parameter,setParameter]=useState<SweepParameter>(DEFAULT_PROPOSAL.parameter);
   const [values,setValues]=useState(DEFAULT_PROPOSAL.values.join(', '));
@@ -21,6 +26,27 @@ export default function VirtualLabFreeWorkbench(){
   const [verification, setVerification] = useState<'checking' | 'match' | 'mismatch' | 'unavailable' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fallback, setFallback] = useState<{ filename: string; data: string } | null>(null);
+
+  function download(filename: string, mime: string, data: string) {
+    try {
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([data], { type: mime }));
+      try {
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        setFallback(null);
+      } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 500);
+      }
+    } catch {
+      setFallback({ filename, data });
+    }
+  }
+
   // Editing inputs or starting a run invalidates all pending digest completions.
   const revision = useRef(0);
 
@@ -29,6 +55,7 @@ export default function VirtualLabFreeWorkbench(){
     setBusy(false);
     setError('');
     setEvidence(null);
+    setFallback(null);
     setVerification(null);
   }
 
@@ -118,8 +145,17 @@ export default function VirtualLabFreeWorkbench(){
         </div>
         <div className="mt-5 flex flex-wrap gap-3">
           <button onClick={()=>download('virtual-lab-free-simulation.json','application/json',JSON.stringify(evidence,null,2))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Evidence JSON</button>
-          <button onClick={()=>download('virtual-lab-free-report.md','text/markdown',experimentReport(evidence.payload.protocol,runs))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Report Markdown</button>
+          <button onClick={()=>download('virtual-lab-free-report.md','text/markdown',evidenceReport(evidence))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Report Markdown</button>
         </div>
+        {fallback && (
+          <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <p role="alert">The download could not start. Copy the text below and save it as <code className="break-all">{fallback.filename}</code>.</p>
+            <label className="mt-3 block font-semibold">Copy export text
+              <textarea readOnly rows={6} value={fallback.data} onFocus={event => event.currentTarget.select()}
+                className="mt-2 block w-full rounded border border-slate-500 bg-white p-2 font-mono text-sm font-normal text-slate-950" />
+            </label>
+          </div>
+        )}
       </>}
       <p className="mt-6 text-xs leading-6 text-slate-500">{LAB_LIMITATIONS}</p>
     </section>

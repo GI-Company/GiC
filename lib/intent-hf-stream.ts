@@ -2,26 +2,40 @@
 export async function* gradioEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const limit = 100_000;
   let pending = '';
+  let dataLength = 0;
   let event = '';
   let data: string[] = [];
   try {
     while (true) {
       const chunk = await reader.read();
-      pending += decoder.decode(chunk.value, { stream: !chunk.done });
-      if (pending.length > 100_000) throw new Error('Oversized inference event.');
-      // Normalize complete lines, including CRLF split across network chunks.
+      // A single read can contain many complete events. Bound individual
+      // lines and the joined data payload independently of transport framing.
+      const text = decoder.decode(chunk.value, { stream: !chunk.done });
+      let start = 0;
       let end: number;
-      while ((end = pending.indexOf('\n')) !== -1) {
-        const line = pending.slice(0, end).replace(/\r$/, '');
-        pending = pending.slice(end + 1);
+      while ((end = text.indexOf('\n', start)) !== -1) {
+        if (pending.length + end - start > limit) throw new Error('Oversized inference event.');
+        const line = (pending + text.slice(start, end)).replace(/\r$/, '');
+        pending = '';
+        start = end + 1;
         if (!line) {
           if (event || data.length) yield { event, data: data.join('\n') };
-          event = ''; data = [];
-        } else if (line.startsWith('event:')) event = line.slice(6).trim();
-        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-        if (data.join('').length > 100_000) throw new Error('Oversized inference event.');
+          event = '';
+          data = [];
+          dataLength = 0;
+        } else if (line.startsWith('event:')) {
+          event = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          const value = line.slice(5).replace(/^ /, '');
+          dataLength += value.length + (data.length ? 1 : 0);
+          if (dataLength > limit) throw new Error('Oversized inference event.');
+          data.push(value);
+        }
       }
+      if (pending.length + text.length - start > limit) throw new Error('Oversized inference event.');
+      pending += text.slice(start);
       if (chunk.done) break;
     }
   } finally {

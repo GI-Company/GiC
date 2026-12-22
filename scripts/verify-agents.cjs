@@ -160,6 +160,30 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument plots and statistics keep channels and units separate without conversion',()=>{
+ const {parseInstrumentText,instrumentSeries,instrumentStatistics}=harness().load('lib/virtual-lab-instruments');
+ const {readings}=parseInstrumentText('channel,value,unit\nprobe,1,V\nprobe,1000,mV\nother,8,V\nprobe,3,V','probe.csv');
+ assert.throws(()=>instrumentStatistics(readings.slice(0,2)),/single channel and unit/);
+ assert.throws(()=>instrumentStatistics([readings[0],readings[2]]),/single channel and unit/);
+ const groups=instrumentSeries(readings);
+ assert.deepEqual(Array.from(groups,group=>instrumentStatistics(group).mean),[2,1000,8]);
+ assert.deepEqual(Array.from(groups[0],r=>r.index),[0,3]);
+ const rows=[{value:1,unit:'mW'},{value:2,unit:'MW'},{value:3},{value:4}];
+ const jsonl=rows.map(row=>JSON.stringify(row)).join('\n');
+ const series=instrumentSeries(parseInstrumentText(jsonl,'input.jsonl').readings);
+ assert.deepEqual(Array.from(series,group=>group.length),[1,1,2]);
+});
+
+test('Distinct instrument labels with long shared prefixes remain separate',()=>{
+ const {parseInstrumentText,instrumentSeries}=harness().load('lib/virtual-lab-instruments');
+ const channel='a'.repeat(70),unit='u'.repeat(30);
+ const csv=['channel,unit,value',channel+','+unit+',1',channel+'B,'+unit+',2',channel+','+unit+'B,3'].join('\n');
+ const data=parseInstrumentText(csv,'labels.csv');
+ assert.equal(instrumentSeries(data.readings).length,3);
+ assert.equal(data.channels[1],channel+'B');
+ assert.equal(data.units[1],unit+'B');
+});
+
 test('invalid AI briefs leave Virtual Lab quota and provider untouched', async () => {
   const h = accessHarness('paid');
   const route = h.load('app/api/virtual-lab/route');
