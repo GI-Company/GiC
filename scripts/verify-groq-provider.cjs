@@ -347,3 +347,35 @@ test('rejected Workbench drafts and applets do not consume generation quota', as
   assert.equal(claims, 0);
   assert.equal(calls.length, 0);
 });
+
+test('missing Groq configuration leaves quota and the retry identifier unused', async () => {
+  for (const authenticated of [false, true]) {
+    const receipts = new Set();
+    let legacyClaims = 0;
+    const claim = ({p_request_id}) => {
+      const duplicate = receipts.has(p_request_id);
+      receipts.add(p_request_id);
+      return Response.json([{duplicate, allowed:!duplicate, remaining:duplicate ? null : 1, reset_at:'2030-01-01T00:00:00Z'}]);
+    };
+    const unavailable = harness({key:' ', claim, quotaReply:() => {
+      legacyClaims++;
+      return Response.json([{allowed:true, remaining:1, reset_at:'2030-01-01T00:00:00Z'}]);
+    }});
+    const body = {message:'Tell me a story.'};
+    const options = {authenticated, requestId:crypto.randomUUID()};
+    for (const request of [{authenticated}, options]) {
+      const result = await unavailable.post(body, request);
+      assert.equal(result.status, 503);
+      assert.equal(result.headers.get('x-ratelimit-remaining'), null);
+    }
+    assert.equal(unavailable.calls.length, 0);
+    assert.equal(legacyClaims, 0);
+    assert.equal(receipts.size, 0);
+    const restored = harness({claim, replies:[{content:'Story'}]});
+    const retry = await restored.post(body, options);
+    assert.equal(retry.status, 200);
+    assert.equal(restored.calls.length, 1);
+    assert.equal((await restored.post(body, options)).status, 409);
+    assert.equal(restored.calls.length, 1);
+  }
+});

@@ -174,6 +174,10 @@ export async function POST(request: NextRequest) {
   if (body.image_url != null && !imageUrl) return error('Image must be a supported HTTPS URL or JPEG/PNG/WebP data URL.', 400);
   if (searchRequested && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
 
+  // A configuration failure must leave the request ID available for retry.
+  const groqKey = getGroqKey();
+  if (!groqKey) return error('LooseMouth hosted inference is not configured yet.', 503);
+
   const quota = await consumeQuota(actor, quotaLimit, quotaWindow, requestId ?? undefined);
   if (!quota) return error(QUOTA_UNAVAILABLE, 503);
   if (quota.duplicate) return error('This request already counted toward your limit. Edit the message to start a new request.', 409);
@@ -190,9 +194,6 @@ export async function POST(request: NextRequest) {
     if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
     return response;
   }
-
-  const groqKey = getGroqKey();
-  if (!groqKey) return error('LooseMouth hosted inference is not configured yet.', 503);
 
   if (workspaceTier) {
     try {
