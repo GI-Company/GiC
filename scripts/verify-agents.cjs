@@ -187,3 +187,36 @@ test('valid Lab AI briefs still require an affirmative quota decision', async ()
     assert.deepEqual(h.count, {quota:1, provider:0});
   }
 });
+
+test('Virtual Lab feedback rejects invalid input before quota and stores valid Unicode once', async () => {
+  const h = accessHarness();
+  const upstream = h.fetch;
+  const writes = [];
+  h.fetch = async (url, init) => {
+    if (String(url).endsWith('/virtual_lab_beta_feedback')) {
+      writes.push(JSON.parse(init.body));
+      return {ok:true};
+    }
+    return upstream(url, init);
+  };
+  const route = h.load('app/api/virtual-lab/feedback/route');
+  const send = raw => route.POST(new NextRequest('https://example.com/api/virtual-lab/feedback', {
+    method:'POST', headers:{Authorization:'Bearer fake-session', 'Content-Type':'application/json'}, body:raw,
+  }));
+  const valid = {category:'bug', details:'12345678901234🔬', release_version:'v1.0'};
+  const statuses = [];
+  for (const raw of [
+    '{',
+    JSON.stringify({...valid, category:['bug']}),
+    JSON.stringify({...valid, details:' 1234567890123🔬 '}),
+    JSON.stringify({...valid, details:'123456789012345\u0000'}),
+    JSON.stringify({...valid, details:'123456789012345\ud800'}),
+  ]) statuses.push((await send(raw)).status);
+  assert.deepEqual(statuses, [400,400,400,400,400]);
+  assert.equal(h.count.quota, 0);
+  assert.equal(writes.length, 0);
+  assert.equal((await send(JSON.stringify(valid))).status, 201);
+  assert.equal(h.count.quota, 1);
+  assert.deepEqual(writes, [{...valid, user_id:'test-user'}]);
+  assert.equal(h.count.provider, 0);
+});
