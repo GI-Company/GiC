@@ -20,7 +20,7 @@ async function access(req:NextRequest) {
   try{
     const vlab=await vlabEntitlement(me.id);
     if(isActiveVirtualLab(vlab))return {
-      me,tier:vlab!.tier,aiTier:legacyTier==='enhanced'?'enhanced':vlab!.tier,
+      userId:me.id,tier:vlab!.tier,aiTier:legacyTier==='enhanced'?'enhanced':vlab!.tier,
     };
   }catch{
     // If the separate billing store is unavailable, existing paid users
@@ -28,7 +28,7 @@ async function access(req:NextRequest) {
     if(legacyTier!=='paid'&&legacyTier!=='enhanced')
       return {error:fail('Subscription access could not be verified. Try again shortly.',503)};
   }
-  if(legacyTier==='paid'||legacyTier==='enhanced')return {me,tier:legacyTier,aiTier:legacyTier};
+  if(legacyTier==='paid'||legacyTier==='enhanced')return {userId:me.id,tier:legacyTier,aiTier:legacyTier};
   if(!legacyTier)return {error:fail('Subscription access could not be verified. Try again shortly.',503)};
   return {error:fail('The VirtualLab workbench requires an active VirtualLab or qualifying existing GIC subscription.',403)};
 }
@@ -37,11 +37,18 @@ export async function GET(req:NextRequest) {
   if (check.error) return check.error;
   return NextResponse.json({authorized:true,tier:check.tier,provider:'gemini',ai_available:Boolean(getGeminiKey())},{headers});
 }
+async function claimLabQuota(scope:'lab-run'|'lab-agent',userId:string) {
+  const quota=await consumeWorkbenchQuota(`${scope}:${userId}`);
+  if (!quota) return fail(QUOTA_UNAVAILABLE,503);
+  if (!quota.allowed) return fail('Lab action limit reached. Try again after the hourly reset.',429);
+  return null;
+}
+
 export async function POST(req:NextRequest) {
   if (req.headers.get('origin') && req.headers.get('origin')!==req.nextUrl.origin) return fail('Cross-origin request rejected.',403);
   if (!req.headers.get('content-type')?.startsWith('application/json')) return fail('Expected JSON.',415);
   const check=await access(req);
-  if (check.error || !check.me) return check.error!;
+  if (check.error || !check.userId) return check.error!;
   try {
     const text=await req.text();
     if (text.length>24000) return fail('Request is too large.',413);
@@ -49,23 +56,23 @@ export async function POST(req:NextRequest) {
     if (!body || typeof body!=='object' || Array.isArray(body)) return fail('Invalid request.',400);
     if (body.action==='rho_run') {
       const protocol=validateRhoProtocol(body.protocol);
-      const quota=await consumeWorkbenchQuota(`lab-run:${check.me.id}`);
-      if (!quota) return fail(QUOTA_UNAVAILABLE,503);
-      if (!quota.allowed) return fail('Lab action limit reached. Try again after the hourly reset.',429);
+      const blocked=await claimLabQuota('lab-run',check.userId);
+      if (blocked) return blocked;
       return NextResponse.json({bundle:await rhoEvidence(protocol)},{headers});
     }
     const protocol=validateProposal(body.protocol);
     if (body.action!=='run' && body.action!=='agent') return fail('Unsupported lab action.',400);
-    const quota=await consumeWorkbenchQuota(`${body.action==='run'?'lab-run':'lab-agent'}:${check.me.id}`);
-    if (!quota) return fail(QUOTA_UNAVAILABLE,503);
-    if (!quota.allowed) return fail('Lab action limit reached. Try again after the hourly reset.',429);
     if (body.action==='run') {
+      const blocked=await claimLabQuota('lab-run',check.userId);
+      if (blocked) return blocked;
       const bundle=await evidenceBundle(protocol);
       return NextResponse.json({bundle,report:experimentReport(protocol,bundle.payload.runs)},{headers});
     }
     const key=getGeminiKey();
     if (!key) return fail('AI assistance is not configured. You can still approve and run the reference experiment.',503);
     if (typeof body.goal!=='string' || !body.goal.trim() || body.goal.length>4000) return fail('Use an AI brief of 1–4000 characters.',400);
+    const blocked=await claimLabQuota('lab-agent',check.userId);
+    if (blocked) return blocked;
     try {
       const agent=await runWorkbenchAgent({goal:body.goal,context:{protocol,approved:body.approved===true},key,model:geminiModelForMode(check.aiTier==='enhanced'?'enhanced':'medium'),signal:req.signal});
       return NextResponse.json(agent,{headers});

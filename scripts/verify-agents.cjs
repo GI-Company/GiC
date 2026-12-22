@@ -159,3 +159,31 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  const upstream=h.fetch;h.fetch=async(...args)=>String(args[0]).includes('consume_inference_quota')?{ok:true,json:async()=>[{allowed:false,remaining:0,reset_at:'2030-01-01T00:00:00Z'}]}:upstream(...args);
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
+
+test('invalid AI briefs leave Virtual Lab quota and provider untouched', async () => {
+  const h = accessHarness('paid');
+  const route = h.load('app/api/virtual-lab/route');
+  const protocol = h.load('lib/virtual-lab-demo').DEFAULT_PROPOSAL;
+  for (const goal of [null, '  ', 'x'.repeat(4001)]) {
+    const response = await route.POST(request('POST', {action:'agent', protocol, goal}));
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual(h.count, {quota:0, provider:0});
+});
+
+test('valid Lab AI briefs still require an affirmative quota decision', async () => {
+  for (const status of [429, 503]) {
+    const h = accessHarness('paid');
+    const upstream = h.fetch;
+    h.fetch = async (url, init) => {
+      if (!String(url).includes('consume_inference_quota')) return upstream(url, init);
+      h.count.quota++;
+      return {ok:status === 429, json:async () => [{allowed:false, remaining:0, reset_at:'2030-01-01T00:00:00Z'}]};
+    };
+    const route = h.load('app/api/virtual-lab/route');
+    const protocol = h.load('lib/virtual-lab-demo').DEFAULT_PROPOSAL;
+    const response = await route.POST(request('POST', {action:'agent', protocol, goal:'Inspect'}));
+    assert.equal(response.status, status);
+    assert.deepEqual(h.count, {quota:1, provider:0});
+  }
+});

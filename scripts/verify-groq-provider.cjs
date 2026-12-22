@@ -327,3 +327,23 @@ test('invalid attachments and incompatible modes never spend guest or account qu
     }
   }
 });
+
+test('rejected Workbench drafts and applets do not consume generation quota', async () => {
+  let claims = 0;
+  const {post, calls} = harness({tier:'paid', quotaReply:() => {
+    claims++;
+    return Response.json([{allowed:true, remaining:1, reset_at:'2030-01-01T00:00:00Z'}]);
+  }});
+  for (const [body, status] of [
+    [[], 400],
+    [{prompt:'  '}, 400],
+    [{prompt:'x'.repeat(500001)}, 413],
+    [{kind:'applet', prompt:'Build an applet'}, 403],
+  ]) {
+    const response = await post(body, {artifact:true, authenticated:true});
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('x-ratelimit-remaining'), null);
+  }
+  assert.equal(claims, 0);
+  assert.equal(calls.length, 0);
+});
