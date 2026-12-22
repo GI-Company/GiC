@@ -57,21 +57,27 @@ async function authenticatedUser(request: NextRequest): Promise<{ id: string; em
   }
 }
 
-async function billingTier(userId: string): Promise<'free' | 'paid' | 'enhanced'> {
+async function billingTier(userId: string): Promise<'free' | 'paid' | 'enhanced' | null> {
   const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!secret) return 'free';
+  if (!secret) return null;
   try {
     const url = new URL('/rest/v1/loosemouth_billing_entitlements', SUPABASE_URL);
     url.searchParams.set('select', 'tier,subscription_status');
     url.searchParams.set('user_id', `eq.${userId}`);
     url.searchParams.set('limit', '1');
     const response = await fetch(url, { headers: { apikey: secret, Authorization: `Bearer ${secret}` }, cache: 'no-store', signal: AbortSignal.timeout(5_000) });
-    if (!response.ok) return 'free';
-    const rows = await response.json() as Array<{ tier?: string; subscription_status?: string | null }>;
-    const row = rows[0];
-    if (!row || !['active', 'trialing'].includes(row.subscription_status || '')) return 'free';
-    return row.tier === 'enhanced' ? 'enhanced' : row.tier === 'paid' ? 'paid' : 'free';
-  } catch { return 'free'; }
+    if (!response.ok) return null;
+    const rows: unknown = await response.json();
+    if (!Array.isArray(rows)) return null;
+    if (rows.length === 0) return 'free';
+    if (rows.length !== 1 || !rows[0] || typeof rows[0] !== 'object') return null;
+    const {tier, subscription_status: status} = rows[0] as Record<string, unknown>;
+    if (tier !== 'free' && tier !== 'paid' && tier !== 'enhanced') return null;
+    if (status === 'active' || status === 'trialing') return tier;
+    if (status === null && tier === 'free') return 'free';
+    if (typeof status === 'string' && ['canceled', 'incomplete', 'incomplete_expired', 'past_due', 'unpaid', 'paused'].includes(status)) return 'free';
+    return null;
+  } catch { return null; }
 }
 
 function anonymousActor(request: NextRequest) {
@@ -170,6 +176,8 @@ export async function POST(request: NextRequest) {
     ? `user:${createHash('sha256').update(user!.id).digest('hex')}`
     : `anon:${anonymousActor(request)}`;
   const tier = user ? await billingTier(user.id) : 'free';
+  // Free-tier telemetry must not override a subscriber's opt-out during a billing outage.
+  if (tier === null) return error('Subscription access could not be verified. Try again shortly.', 503);
   const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
   const quota = await consumeQuota(actor, quotaLimit, quotaWindow);
