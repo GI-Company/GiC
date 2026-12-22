@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,6 +27,7 @@ def check(page, path):
     field.set_input_files(path)
     expect(status).to_contain_text("CHECKSUMS_MATCH")
     expect(status).to_contain_text(path.name)
+    expect(field).to_have_value("")
     data = json.loads(original)
     data["artifacts"][0]["content"] += " "
     path.write_text(json.dumps(data))
@@ -56,27 +58,35 @@ def run(folder):
         'import Panel from "../EvidenceLedgerPanel";'
         'export default function Test(){return <Panel entries={[{kind:"note"}]}/>}'
     )
-    port = "3987"
+    # Bind atomically and publish the assigned port only after Next is ready.
+    (folder / "server.cjs").write_text("""
+const app = require('next')({dev: true, hostname: '127.0.0.1'});
+app.prepare().then(() => {
+  const server = require('node:http').createServer(app.getRequestHandler());
+  server.listen(0, '127.0.0.1', () => {
+    require('node:fs').writeFileSync('port', String(server.address().port));
+  });
+});
+""")
     with subprocess.Popen(
-        [ROOT / "node_modules/.bin/next", "dev", "-H", "127.0.0.1", "-p", port],
+        ["node", "server.cjs"],
         cwd=folder, env={**os.environ, "NEXT_TELEMETRY_DISABLED": "1"},
     ) as server:
         try:
+            port_file = folder / "port"
+            for _ in range(120):
+                if server.poll() is not None:
+                    raise RuntimeError("Local test server exited")
+                if port_file.exists() and port_file.stat().st_size:
+                    break
+                time.sleep(0.5)
+            else:
+                raise TimeoutError("Local test server did not start")
+            port = int(port_file.read_text())
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
                 page = browser.new_page(viewport={"width": 375, "height": 760})
-                for _ in range(60):
-                    if server.poll() is not None:
-                        raise RuntimeError("Local test server exited")
-                    try:
-                        page.goto(f"http://127.0.0.1:{port}/")
-                        break
-                    except Exception as exc:
-                        if "ERR_CONNECTION_REFUSED" not in str(exc):
-                            raise
-                        page.wait_for_timeout(500)
-                else:
-                    raise TimeoutError("Local test server did not start")
+                page.goto(f"http://127.0.0.1:{port}/")
                 check(page, folder / "record.json")
                 browser.close()
         finally:
