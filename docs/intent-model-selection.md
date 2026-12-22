@@ -2,13 +2,15 @@
 
 The LooseMouth model dropdown offers:
 
-- Gemini: the existing Fast / Medium / Enhanced workspace at `/intent`.
+- Groq handles standard LooseMouth chat in Fast, Medium and Enhanced modes at `/intent`.
 - INTENT Facts-500: `/intent?mini=1&checkpoint=facts500`.
 - INTENT SFT-1000: `/intent?mini=1&checkpoint=sft1000`.
 
 `/intent/mini?checkpoint=...` also supports both checkpoints. Legacy Mini links
 without a checkpoint default to Facts-500. Invalid checkpoint values fall back
 to Facts-500. The regular workspace remains the default for `/intent`.
+
+Optional research agents use Google Gemini through `/api/research-agents` and require a Paid or Enhanced subscription.
 
 The custom-model studio uses the server-side `/api/intent/mini` route with the
 selected checkpoint. Set **`HF_TOKEN`** in Vercel's Production environment (and
@@ -18,11 +20,10 @@ passed to the browser, a URL, or the model prompt. Missing tokens fail closed;
 there is no anonymous fallback. The direct HF link has separate authentication.
 Checkpoint labels and training lineage come from `lib/intent-models.ts`.
 Custom model requests use the token owner's shared ZeroGPU quota, independently
-of the Gemini workspace subscription modes. Authentication is not unlimited GPU
+of the LooseMouth subscription modes. Authentication is not unlimited GPU
 time; quota exhaustion is still possible. The public studio retains free access
 with a persistent limit of 8 requests per IP per hour using the existing quota
-RPC. No schema migration is required. The existing Gemini API route,
-authentication, and GIC usage limits are unchanged.
+RPC. No schema migration is required. Standard chat uses `/api/intent`.
 
 ## Serving prerequisite
 
@@ -44,7 +45,7 @@ timeouts. Each prompt is independent. Stop closes the stream; a GPU job that
 already started may still finish. The direct HF studio retains the advanced
 telemetry interface. The paid Virtual Lab and its APIs are unchanged.
 
-## Verification
+## Historical verification before the Groq migration
 
 - Next.js production build and TypeScript validation passed.
 - ESLint passed for changed UI/model files.
