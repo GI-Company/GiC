@@ -33,8 +33,23 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
  return {format:csv?'CSV':'JSONL',readings,rejected,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
 }
+// Keep source order within each series. Unit labels are case-sensitive.
+export function instrumentSeries(rows: Reading[]) {
+ const groups = new Map<string, Reading[]>();
+ for (const row of rows) {
+  const key = JSON.stringify([row.channel, row.unit]);
+  const group = groups.get(key);
+  if (group) group.push(row);
+  else groups.set(key, [row]);
+ }
+ return Array.from(groups.values());
+}
+
 export function instrumentStatistics(rows:Reading[]){
  if(!rows.length)throw new Error('No readings.');
+ if(rows.some(r=>r.unit!==rows[0].unit || r.channel!==rows[0].channel)) {
+  throw new Error('Select readings from a single channel and unit.');
+ }
  let sum=0,min=Infinity,max=-Infinity;for(const r of rows){sum+=r.value;min=Math.min(min,r.value);max=Math.max(max,r.value);}
  const mean=sum/rows.length;
  return {count:rows.length,min,max,mean,standard_deviation:Math.sqrt(rows.reduce((a,r)=>a+(r.value-mean)**2,0)/rows.length)};

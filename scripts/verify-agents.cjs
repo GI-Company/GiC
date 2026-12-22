@@ -159,3 +159,17 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  const upstream=h.fetch;h.fetch=async(...args)=>String(args[0]).includes('consume_inference_quota')?{ok:true,json:async()=>[{allowed:false,remaining:0}]}:upstream(...args);
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
+
+test('Instrument plots and statistics keep channels and units separate without conversion',()=>{
+ const {parseInstrumentText,instrumentSeries,instrumentStatistics}=harness().load('lib/virtual-lab-instruments');
+ const {readings}=parseInstrumentText('channel,value,unit\nprobe,1,V\nprobe,1000,mV\nother,8,V\nprobe,3,V','probe.csv');
+ assert.throws(()=>instrumentStatistics(readings.slice(0,2)),/single channel and unit/);
+ assert.throws(()=>instrumentStatistics([readings[0],readings[2]]),/single channel and unit/);
+ const groups=instrumentSeries(readings);
+ assert.deepEqual(Array.from(groups,group=>instrumentStatistics(group).mean),[2,1000,8]);
+ assert.deepEqual(Array.from(groups[0],r=>r.index),[0,3]);
+ const rows=[{value:1,unit:'mW'},{value:2,unit:'MW'},{value:3},{value:4}];
+ const jsonl=rows.map(row=>JSON.stringify(row)).join('\n');
+ const series=instrumentSeries(parseInstrumentText(jsonl,'input.jsonl').readings);
+ assert.deepEqual(Array.from(series,group=>group.length),[1,1,2]);
+});
