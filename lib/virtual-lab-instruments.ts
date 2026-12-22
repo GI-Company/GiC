@@ -27,7 +27,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    const row=data as Record<string,unknown>,value=numeric(row,keys);
    if(value===null){rejected++;continue;}
    const time=numeric(row,['time','elapsed_seconds','elapsed','timestamp_seconds','t'])??readings.length;
-   readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default').slice(0,70),unit:String(row.unit??row.units??'unspecified').slice(0,30)});
+   readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');

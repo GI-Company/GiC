@@ -1,7 +1,7 @@
 
 'use client';
 import dynamic from 'next/dynamic';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSettings } from '@/lib/lab-sharing';
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
@@ -55,7 +55,7 @@ function ImportedSignal({entries}:{entries:Reading[]}){
    <polyline points={points} fill="none" stroke="#4ade80" strokeWidth="2"/>}
   <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX.toFixed(2)}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX.toFixed(2)} time units</text>
   <text x="43" y="30" textAnchor="end" fontSize="11" fill="#cbd5e1">{maxY.toPrecision(3)}</text>
- </svg><figcaption className="mt-2 text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.</figcaption></figure>;
+ </svg><figcaption className="mt-2 break-all text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.</figcaption></figure>;
 }
 export default function ScientificCockpit({accessToken, activeTab, embedded=false, onTabChange}:{
  accessToken:string; activeTab?:CockpitTab; embedded?:boolean; onTabChange?:(tab:CockpitTab)=>void;
@@ -84,6 +84,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  },[onTabChange]);
  const [ledgerRevision,setLedgerRevision]=useState(0);
  const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[spectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
+ const importRevision=useRef(0);
  const [instrument,setInstrument]=useState<InstrumentImport|null>(null),[filename,setFilename]=useState(''),[fileHash,setFileHash]=useState(''),[seriesIndex,setSeriesIndex]=useState(0),[instrumentError,setInstrumentError]=useState('');
  const [events,setEvents]=useState<Event[]>([]),[note,setNote]=useState(''),[exportHash,setExportHash]=useState('');
  const series=useMemo(()=>instrument ? instrumentSeries(instrument.readings) : [],[instrument]);
@@ -101,15 +102,19 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   }catch(error){setSpectrum(null);setMassError(error instanceof Error?error.message:'Calculation failed.');}
  }
  async function importFile(file?:File){
-  if(!file)return;setInstrumentError('');setInstrument(null);setFileHash('');
+  if(!file)return;
+  const revision=++importRevision.current;
+  setInstrumentError('');setInstrument(null);setFileHash('');
   try{
    if(file.size>2000000)throw new Error('Maximum supported file size is 2 MB.');
-   const source=await file.text(),parsed=parseInstrumentText(source,file.name);
    const bytes=await file.arrayBuffer();
+   if(revision!==importRevision.current)return;
+   const parsed=parseInstrumentText(new TextDecoder().decode(bytes),file.name);
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+   if(revision!==importRevision.current)return;
    setInstrument(parsed);setFilename(file.name);setFileHash(hash);setSeriesIndex(0);
    record('Instrument import','UNKNOWN',file.name+' · '+parsed.readings.length+' readings · '+parsed.rejected+' rejected',{filename:file.name,sha256:hash,format:parsed.format,channels:parsed.channels,units:parsed.units,count:parsed.readings.length});
-  }catch(error){setInstrumentError(error instanceof Error?error.message:'Import failed.');}
+  }catch(error){if(revision===importRevision.current)setInstrumentError(error instanceof Error?error.message:'Import failed.');}
  }
  async function notebookExport(){
   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.',events};
@@ -141,10 +146,14 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    </section>}
    {tab==='instrument'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. No upload to Gemini or the GIC server.</p>
-    <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>void importFile(e.target.files?.[0])}/></label>
+    <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>{
+      const file=e.currentTarget.files?.[0];
+      e.currentTarget.value='';
+      void importFile(file);
+     }}/></label>
     {instrumentError&&<p role="alert" className="text-sm text-red-700">{instrumentError}</p>}
     {instrument&&<><p className="text-sm"><strong>{filename}</strong> · {instrument.readings.length} parsed readings · {instrument.rejected} rejected · {instrument.format}</p><p className="break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">SHA-256: {fileHash}</p><p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>UNKNOWN provenance:</strong> Fingerprints only verify identical file bytes. This is not verified physical measurement or a live Sensor Node connection.</p>
-     <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{first.channel} · {first.unit}</option>)}</select></label>
+     <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full max-w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{first.channel} · {first.unit}</option>)}</select></label>
      {stats&&<div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{Object.entries(stats).map(([key,val])=><div key={key} className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">{key.replaceAll('_',' ')}</p><p className="mt-1 font-mono font-semibold">{val.toPrecision(5)}</p></div>)}</div>}
      {selected && <ImportedSignal entries={selected}/>}<p className="text-xs text-slate-600">Readings are grouped by channel and unit. No unit conversion is applied.</p></>}
    </section>}

@@ -173,3 +173,13 @@ test('Instrument plots and statistics keep channels and units separate without c
  const series=instrumentSeries(parseInstrumentText(jsonl,'input.jsonl').readings);
  assert.deepEqual(Array.from(series,group=>group.length),[1,1,2]);
 });
+
+test('Distinct instrument labels with long shared prefixes remain separate',()=>{
+ const {parseInstrumentText,instrumentSeries}=harness().load('lib/virtual-lab-instruments');
+ const channel='a'.repeat(70),unit='u'.repeat(30);
+ const csv=['channel,unit,value',channel+','+unit+',1',channel+'B,'+unit+',2',channel+','+unit+'B,3'].join('\n');
+ const data=parseInstrumentText(csv,'labels.csv');
+ assert.equal(instrumentSeries(data.readings).length,3);
+ assert.equal(data.channels[1],channel+'B');
+ assert.equal(data.units[1],unit+'B');
+});
