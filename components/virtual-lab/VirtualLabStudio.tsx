@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity, ArrowRight, Atom, BookOpenText, CheckCircle2, CircleHelp,
   ClipboardList, Database, FileChartColumn, FileSearch, FlaskConical,
@@ -76,10 +76,10 @@ export default function VirtualLabStudio({
     if (section === 'projects') setWorkspaceAnalytics(false);
   }, [section]);
 
-  function open(sectionId: StudioSection) {
+  const open = useCallback((sectionId: StudioSection) => {
     setSection(sectionId);
     setMobileMenu(false);
-  }
+  }, []);
   const explanation = (state: StudioAvailability) => state === 'upgrade'
     ? section === 'laboratory'
       ? 'This local protocol planner is reserved for an active VirtualLab Laboratory subscription. Existing general GIC plans still have their previously supported scientific cockpit access.'
@@ -188,7 +188,7 @@ export default function VirtualLabStudio({
 
           {paid && <div className={isCockpit(section)?'block':'hidden'} aria-hidden={!isCockpit(section)}>
             <ScientificCockpit accessToken={accessToken!} activeTab={isCockpit(section)?section:undefined}
-              onTabChange={next=>setSection(next)} embedded/>
+              onTabChange={open} embedded/>
           </div>}
 
           {section==='projects' && availability==='open' && <ResearchWorkspace/>}

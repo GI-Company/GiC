@@ -1,0 +1,99 @@
+"""Run with Python Playwright against a local production build on port 3971."""
+import json
+import os
+
+from playwright.sync_api import expect, sync_playwright
+
+ORIGIN = 'http://127.0.0.1:3971'
+
+
+def pause_next_digest(page):
+    # Delay delivery of a real digest so edits can arrive before completion.
+    page.evaluate("""() => {
+        const api = crypto.subtle;
+        const original = api.digest.bind(api);
+        const gate = new Promise(resolve => { window.releaseDigest = resolve; });
+        window.pendingDigest = null;
+        api.digest = (...args) => {
+            api.digest = original;
+            window.pendingDigest = original(...args).then(async bytes => {
+                await gate;
+                return bytes;
+            });
+            return window.pendingDigest;
+        };
+    }""")
+
+
+def finish_digest(page):
+    page.evaluate('async () => { window.releaseDigest(); await window.pendingDigest; }')
+    page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+
+
+def check(browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, service_workers='block')
+    page.route('**/*', lambda r: r.continue_() if (
+        r.request.method == 'GET' and r.request.url.startswith(ORIGIN + '/')
+    ) else r.abort())
+    page.goto(ORIGIN + '/virtual-lab/free', wait_until='networkidle')
+    run = page.get_by_role('button', name='Run free simulation')
+    verify = page.get_by_role('button', name='Recalculate & verify')
+    export = page.get_by_role('button', name='Evidence JSON')
+    duration = page.get_by_label('Duration in hours')
+    initial = duration.input_value()
+    edited = '2' if initial != '2' else '3'
+
+    pause_next_digest(page)
+    run.click()
+    page.wait_for_function('!!window.pendingDigest')
+    duration.fill(edited)
+    finish_digest(page)
+    expect(run).to_be_enabled()
+    expect(export).to_have_count(0)
+    expect(page.get_by_role('button', name='Report Markdown')).to_have_count(0)
+
+    run.click()
+    with page.expect_download() as download:
+        export.click()
+    bundle = json.loads(download.value.path().read_text())
+    if bundle['payload']['protocol']['duration'] != int(edited):
+        raise AssertionError('Export does not match the current input')
+    with page.expect_download() as report:
+        page.get_by_role('button', name='Report Markdown').click()
+    if f'**SIMULATED** · {edited} hours ·' not in report.value.path().read_text():
+        raise AssertionError('Report does not match the exported protocol')
+
+    pause_next_digest(page)
+    verify.click()
+    page.wait_for_function('!!window.pendingDigest')
+    expect(verify).to_be_disabled()
+    # A fresh run must discard pending verification even with identical inputs.
+    run.click()
+    expect(export).to_be_visible()
+    expect(verify).to_be_enabled()
+    finish_digest(page)
+    matched = page.get_by_text('Local payload matches hash', exact=True)
+    expect(matched).to_have_count(0)
+    page.evaluate("""() => {
+        const api = crypto.subtle;
+        const original = api.digest.bind(api);
+        api.digest = async () => {
+            api.digest = original;
+            throw new Error('Test unavailable digest');
+        };
+    }""")
+    verify.click()
+    expect(page.get_by_text('Verification unavailable. Please try again.')).to_be_visible()
+    expect(page.get_by_text('Hash mismatch', exact=True)).to_have_count(0)
+    verify.click()
+    expect(matched).to_be_visible()
+    print('Stale results discarded, export matched inputs and verification stayed with its own run')
+
+
+if __name__ == '__main__':
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        try:
+            check(browser)
+        finally:
+            browser.close()

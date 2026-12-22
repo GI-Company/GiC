@@ -40,3 +40,30 @@ test('settings survive same-tab authentication without saving credentials or app
   share.rememberLabSettings(s,hash,1000);assert.equal(share.takeLabSettings(s,'',601001),null);
   assert.equal(share.takeLabSettings({getItem(){throw Error('blocked')}},hash).settings.gain,2);
 });
+
+test('a replacement lab link cannot restore stale settings after login', () => {
+  const share = load('lib/lab-sharing'), s = storage();
+  const link = '#lab=v1&tool=optics&exposure=25&laser=65&gain=';
+  share.rememberLabSettings(s, link + '2', 1000);
+  share.rememberLabSettings(s, link + '4', 1001);
+  assert.equal(share.takeLabSettings(s, '', 1002).settings.gain, 4);
+  for (const replacement of [link + '999', '#lab=v2']) {
+    share.rememberLabSettings(s, link + '2', 1000);
+    share.rememberLabSettings(s, replacement, 1001);
+    assert.equal(share.takeLabSettings(s, '', 1002), null);
+  }
+  share.rememberLabSettings(s, link + '2', 1000);
+  share.rememberLabSettings({...s, setItem() { throw Error('full'); }}, link + '4', 1001);
+  assert.equal(share.takeLabSettings(s, '', 1002), null);
+});
+
+test('fragment-free returns preserve the original lab link expiry', () => {
+  const share = load('lib/lab-sharing'), s = storage();
+  const link = '#lab=v1&tool=optics&exposure=25&laser=65&gain=2';
+  share.rememberLabSettings(s, link, 1000);
+  share.rememberLabSettings(s, '', 500000);
+  assert.equal(share.takeLabSettings(s, '', 600000).settings.gain, 2);
+  share.rememberLabSettings(s, link, 1000);
+  share.rememberLabSettings(s, '', 500000);
+  assert.equal(share.takeLabSettings(s, '', 601001), null);
+});
