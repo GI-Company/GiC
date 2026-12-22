@@ -160,6 +160,37 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument CSV rejects duplicate measurement headers before any reading is overwritten',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ for(const name of ['value','voltage','time','elapsed_seconds','channel','sensor','unit','units']){
+  const csv=name+'," '+name.toUpperCase()+' ",reading\n1,998,4';
+  assert.throws(()=>parseInstrumentText(csv,'probe.csv'),/Duplicate CSV column/);
+ }
+ const result=parseInstrumentText('note,note,value\na,b,0','probe.csv');
+ assert.equal(result.readings[0].value,0);
+});
+
+test('Instrument CSV accepts sparse aliases but rejects competing fields within a row',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const csv=['value,voltage,time,t,channel,sensor,unit,units',
+  '1,2,3,,A,,V,','1,,2,3,A,,V,','1,,2,,A,B,V,','1,,2,,A,,V,mV',
+  ',0,,3,,B,,mV','4,,5,,A,,V,'].join('\n');
+ const result=parseInstrumentText(csv,'probe.csv');
+ assert.equal(result.rejected,4);
+ assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.channel,r.unit]),[[0,3,'B','mV'],[4,5,'A','V']]);
+ assert.throws(()=>parseInstrumentText('value,voltage\n1,2','probe.csv'),/one measurement/);
+});
+
+test('Instrument CSV never joins digits across malformed quotes',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const csv=['channel,value,unit','probe,1"2"3,V','probe,"4"2,V','probe,"4" "2",V',
+  '"probe, ""A""", "1.2e-3" ,V','probe,0,V'].join('\r\n');
+ const result=parseInstrumentText(csv,'probe.csv');
+ assert.equal(result.rejected,3);
+ assert.deepEqual(Array.from(result.readings,r=>r.value),[0.0012,0]);
+ assert.equal(result.readings[0].channel,'probe, "A"');
+});
+
 test('Instrument plots and statistics keep channels and units separate without conversion',()=>{
  const {parseInstrumentText,instrumentSeries,instrumentStatistics}=harness().load('lib/virtual-lab-instruments');
  const {readings}=parseInstrumentText('channel,value,unit\nprobe,1,V\nprobe,1000,mV\nother,8,V\nprobe,3,V','probe.csv');
