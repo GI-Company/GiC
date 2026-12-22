@@ -61,7 +61,12 @@ def check(browser):
     with page.expect_download() as report:
         page.get_by_role('button', name='Report Markdown').click()
     markdown = report.value.path().read_text()
-    if bundle['payload']['model'] not in markdown or bundle['sha256'] not in markdown:
+    sections = markdown.split('\n\n')
+    if sections[-4:-1] != [
+        '## Match this report to Evidence JSON',
+        f"Model: `{bundle['payload']['model']}`",
+        f"Payload SHA-256: `{bundle['sha256']}`",
+    ]:
         raise AssertionError('Markdown must identify the model and matching JSON payload')
     if f'**SIMULATED** · {edited} hours ·' not in markdown:
         raise AssertionError('Report does not match the exported protocol')

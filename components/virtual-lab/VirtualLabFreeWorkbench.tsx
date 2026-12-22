@@ -15,7 +15,7 @@ function evidenceReport({ payload, sha256 }: Evidence) {
     'Model: `'+payload.model+'`',
     'Payload SHA-256: `'+sha256+'`',
     'Compare this value with the sha256 field in Evidence JSON. It identifies the canonical simulation payload, not the Markdown file or its author.',
-  ].join('\\n\\n');
+  ].join('\n\n');
 }
 
 function download(filename:string,mime:string,data:string){
