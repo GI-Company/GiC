@@ -26,6 +26,35 @@ test('both checkpoints send private HF auth on POST and GET and stream cumulativ
     const submitted=JSON.parse(h.calls[0][1].body);assert.deepEqual(submitted.data,['Hello',0.45,25,96,checkpoint]);assert.equal(submitted.session_hash,undefined,'Gradio /call must own its session ID so completed jobs remain retrievable');assert.ok(!h.calls[0][1].body.includes('hf_test_private'));assert.ok(!output.includes('hf_test_private'));
   }
 });
+test('coalescing valid research updates does not truncate the final answer', async () => {
+  const updates = Array.from({length:128}, (_, i) => {
+    const event = i === 127 ? 'complete' : 'generating';
+    return `event: ${event}\ndata: ${JSON.stringify(['research result '.repeat(i + 1)])}\n\n`;
+  });
+  const combined = updates.join('');
+  assert.ok(combined.length > 100_000);
+  for (const parts of [updates, [combined]]) {
+    const h = harness();
+    upstream(h, parts);
+    const result = await h.load('app/api/intent/mini/route').POST(req());
+    const events = (await result.text()).trim().split('\n').map(JSON.parse);
+    assert.equal(events[0].status, 'queued');
+    assert.equal(events.length, updates.length + 1);
+    assert.equal(events.at(-1).done, true);
+    assert.equal(events.at(-1).text, 'research result '.repeat(128));
+  }
+});
+
+test('stream limits cover multiline separators and unterminated lines across reads', async () => {
+  const {gradioEvents} = harness().load('lib/intent-hf-stream');
+  const data = 'data: ' + 'x'.repeat(50_000) + '\n';
+  for (const parts of [[data, data, '\n'], ['x'.repeat(60_000), 'x'.repeat(40_001)]]) {
+    const body = stream(parts);
+    await assert.rejects(gradioEvents(body).next(), /Oversized inference event/);
+    assert.equal(body.locked, false);
+  }
+});
+
 test('SSE handles arbitrary byte splits, CRLF and UTF-8 boundaries',async()=>{
   const bytes=new TextEncoder().encode('event: generating\r\ndata: ["🧪"]\r\n\r\nevent: complete\ndata: ["done"]\n\n');
   const parts=Array.from(bytes,b=>new Uint8Array([b]));const events=[];
