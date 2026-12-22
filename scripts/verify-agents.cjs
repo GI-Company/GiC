@@ -170,6 +170,17 @@ test('Instrument CSV rejects duplicate measurement headers before any reading is
  assert.equal(result.readings[0].value,0);
 });
 
+test('Instrument CSV accepts sparse aliases but rejects competing fields within a row',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const csv=['value,voltage,time,t,channel,sensor,unit,units',
+  '1,2,3,,A,,V,','1,,2,3,A,,V,','1,,2,,A,B,V,','1,,2,,A,,V,mV',
+  ',0,,3,,B,,mV','4,,5,,A,,V,'].join('\n');
+ const result=parseInstrumentText(csv,'probe.csv');
+ assert.equal(result.rejected,4);
+ assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.channel,r.unit]),[[0,3,'B','mV'],[4,5,'A','V']]);
+ assert.throws(()=>parseInstrumentText('value,voltage\n1,2','probe.csv'),/one measurement/);
+});
+
 test('Instrument CSV never joins digits across malformed quotes',()=>{
  const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
  const csv=['channel,value,unit','probe,1"2"3,V','probe,"4"2,V','probe,"4" "2",V',
