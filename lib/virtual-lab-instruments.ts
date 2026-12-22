@@ -2,21 +2,52 @@
 export type Reading = { time:number; value:number; channel:string; unit:string; index:number };
 export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
+const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
+const instrumentColumns=new Set([...keys,...timeKeys,'channel','sensor','unit','units']);
 function numeric(row:Record<string,unknown>, names:string[]):number|null {
  for(const key of names){const v=row[key];if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}
  return null;
 }
 function parseCSVLine(line:string):string[]{
- const out:string[]=[];let field='',quote=false;
- for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quote&&line[i+1]==='"'){field+='"';i++;}else quote=!quote;}else if(c===','&&!quote){out.push(field.trim());field='';}else field+=c;}
- if(quote)throw new Error('Unterminated quoted CSV field.');out.push(field.trim());return out;
+ const fields:string[]=[];
+ let field='', quoted=false, closed=false;
+ for(let i=0;i<line.length;i++){
+  const c=line[i];
+  if(quoted){
+   if(c!=='"') field+=c;
+   else if(line[i+1]==='"'){field+='"';i++;}
+   else {quoted=false;closed=true;}
+  }else if(c===','){
+   fields.push(field.trim());
+   field='';closed=false;
+  }else if(closed){
+   if(c.trim()) throw new Error('Unexpected text after a quoted CSV field.');
+  }else if(c==='"'){
+   if(field.trim()) throw new Error('Unexpected quote inside a CSV field.');
+   quoted=true;
+  }else field+=c;
+ }
+ if(quoted)throw new Error('Unterminated quoted CSV field.');
+ fields.push(field.trim());
+ return fields;
+}
+
+function csvHeader(line:string){
+ const header=parseCSVLine(line).map(name=>name.toLowerCase());
+ const seen=new Set<string>();
+ for(const name of header){
+  if(!instrumentColumns.has(name))continue;
+  if(seen.has(name))throw new Error('Duplicate CSV column "' + name + '". Rename or remove the duplicate before importing.');
+  seen.add(name);
+ }
+ return header;
 }
 export function parseInstrumentText(text:string,filename:string):InstrumentImport{
  if(!text.trim()||text.length>2000000)throw new Error('Select a nonempty data file no larger than 2 MB.');
  if(!/\.(csv|jsonl)$/i.test(filename))throw new Error('Supported formats: CSV or JSONL.');
  const csv=/\.csv$/i.test(filename),lines=text.split(/\r?\n/).filter(Boolean);
  if(lines.length>12001)throw new Error('Maximum 12,000 rows per import.');
- const header=csv?parseCSVLine(lines[0]).map(x=>x.toLowerCase()):[];
+ const header=csv?csvHeader(lines[0]):[];
  const readings:Reading[]=[];let rejected=0;
  for(let i=csv?1:0;i<lines.length;i++){
   try{
@@ -26,7 +57,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
    const row=data as Record<string,unknown>,value=numeric(row,keys);
    if(value===null){rejected++;continue;}
-   const time=numeric(row,['time','elapsed_seconds','elapsed','timestamp_seconds','t'])??readings.length;
+   const time=numeric(row,timeKeys)??readings.length;
    readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
