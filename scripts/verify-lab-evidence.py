@@ -71,6 +71,35 @@ def check(browser):
     if f'**SIMULATED** · {edited} hours ·' not in markdown:
         raise AssertionError('Report does not match the exported protocol')
 
+    # Fail each download stage once. Both formats must remain available locally.
+    page.evaluate("""() => {
+        const create = URL.createObjectURL;
+        URL.createObjectURL = function () {
+            URL.createObjectURL = create;
+            throw new Error('Object URLs unavailable');
+        };
+    }""")
+    export.click()
+    fallback = page.get_by_role('textbox', name='Copy export text')
+    expect(fallback).to_be_visible()
+    if json.loads(fallback.input_value()) != bundle:
+        raise AssertionError('Fallback JSON differs from the downloaded evidence')
+    page.evaluate("""() => {
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+            HTMLAnchorElement.prototype.click = click;
+            throw new Error('Download blocked');
+        };
+    }""")
+    page.get_by_role('button', name='Report Markdown').click()
+    expect(fallback).to_have_value(markdown)
+    expect(page.locator('a[download="virtual-lab-free-report.md"]')).to_have_count(0)
+    with page.expect_download() as retry:
+        export.click()
+    expect(fallback).to_have_count(0)
+    if json.loads(retry.value.path().read_text()) != bundle:
+        raise AssertionError('Retry changed the evidence')
+
     pause_next_digest(page)
     verify.click()
     page.wait_for_function('!!window.pendingDigest')
