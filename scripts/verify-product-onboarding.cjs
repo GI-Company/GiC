@@ -67,3 +67,21 @@ test('fragment-free returns preserve the original lab link expiry', () => {
   share.rememberLabSettings(s, '', 500000);
   assert.equal(share.takeLabSettings(s, '', 601001), null);
 });
+
+test('LooseMouth onboarding distinguishes standard chat from research agents', async () => {
+  const offline = require('./load-typescript.cjs');
+  const { NextRequest } = require('next/server');
+  const { STANDARD_CHAT } = offline('lib/intent-models.ts');
+  const { RESEARCH_AGENTS } = offline('lib/research-agent-registry.ts');
+  const route = offline('app/api/intent/route.ts', { GROQ_API: 'offline' });
+  const response = await route.GET(new NextRequest('https://preview.example/api/intent'));
+  assert.equal(response.status, 200);
+  const { provider } = await response.json();
+  assert.equal(STANDARD_CHAT.provider, provider);
+  assert.ok(STANDARD_CHAT.label.toLowerCase().includes(provider));
+  const disclosure = STANDARD_CHAT.disclosure.toLowerCase();
+  assert.ok(disclosure.includes(provider + ' processes standard loosemouth chat'));
+  for (const agent of Object.values(RESEARCH_AGENTS)) {
+    assert.ok(disclosure.includes('research agents use google ' + agent.provider));
+  }
+});

@@ -1,6 +1,6 @@
 # Product onboarding and developer adoption
 
-The homepage leads with three public entry points (Gemini-backed LooseMouth,
+The homepage leads with three public entry points (Groq-backed LooseMouth chat,
 INTENT Mini, and BitVision Cell) and labels Virtual Lab as Paid / Enhanced.
 Existing pricing, subscription checks, checkout, and inference limits remain
 unchanged. No new external service, paid hardware, marketing account, or campaign
@@ -45,7 +45,7 @@ signed record.
 
 The existing conversion helper adds content-free events:
 
-- `gic_tool_opened` — homepage launch; `tool`, `placement`.
+- `gic_tool_opened` — homepage launch with `tool` and `placement`. Standard chat launches use `groq`. Earlier homepage events used `gemini` even for Groq chat. These events describe the launcher selection and do not confirm an inference call.
 - `gic_run_completed` — successful Mini generation, RHO calculation or optical
   frame; `tool`.
 - `gic_example_copied` — successful snippet copy; `tool`, `format`.
