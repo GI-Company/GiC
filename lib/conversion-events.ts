@@ -2,7 +2,7 @@ import { analyticsDecision, PRIVACY_EVENT } from '@/lib/workspace-privacy';
 
 type ConversionEvent = 'gic_tool_opened' | 'gic_run_completed' | 'gic_example_copied' | 'gic_settings_shared' | 'gic_result_exported' | 'gic_cta_clicked' | 'gic_signup_viewed' | 'gic_auth_submitted' | 'gic_auth_success' | 'gic_email_confirmation_required' | 'gic_auth_failed' | 'gic_plan_selected' | 'gic_checkout_started' | 'gic_checkout_failed' | 'gic_answer_received' | 'gic_subscription_activated';
 type Properties = {
-  tool?: 'gemini' | 'facts500' | 'sft1000' | 'bitvision' | 'virtual_lab' | 'rho' | 'optics';
+  tool?: 'groq' | 'facts500' | 'sft1000' | 'bitvision' | 'virtual_lab' | 'rho' | 'optics';
   format?: 'curl' | 'python' | 'markdown';
   plan?: 'paid' | 'enhanced';
   method?: 'email' | 'google';
