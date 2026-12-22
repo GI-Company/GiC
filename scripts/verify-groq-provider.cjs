@@ -424,3 +424,28 @@ test('session failures cannot move a signed-in retry onto guest quota', async ()
   assert.equal(claims.length, 2);
   assert.deepEqual(calls, []);
 });
+
+for (const allowed of [true, false]) {
+  test(`malformed reset times invalidate quota decisions with allowed=${allowed}`, async () => {
+    for (const reset_at of ['0', '2030-01-01', '2030-01-01T00:00:00', '2030-02-29T12:00:00Z',
+      '2030-01-01T24:00:00Z', '2030-01-01T00:00:00+24:00', '2030-01-01T00:00:00Z\n']) {
+      const reply = () => Response.json([{allowed, remaining:0, reset_at, duplicate:false}]);
+      for (const requestId of [undefined, crypto.randomUUID()]) {
+        const {post, calls} = harness({quotaReply:reply, claim:reply, replies:[{content:'Hello'}]});
+        const result = await post({message:'Hello'}, {requestId});
+        assert.equal(result.status, 503, reset_at);
+        assert.equal(result.headers.get('x-ratelimit-reset'), null);
+        assert.equal(calls.length, 0);
+      }
+    }
+  });
+}
+
+test('quota reset preserves PostgreSQL precision and local calendar date across UTC midnight', async () => {
+  for (const reset_at of ['2028-02-29T23:59:59.123456-05:00', '2030-01-01T00:00:00+05:30']) {
+    const {post} = harness({claim:() => Response.json([{allowed:false, remaining:0, reset_at, duplicate:false}])});
+    const result = await post({message:'Hello'}, {requestId:crypto.randomUUID()});
+    assert.equal(result.status, 429);
+    assert.equal(result.headers.get('x-ratelimit-reset'), reset_at);
+  }
+});

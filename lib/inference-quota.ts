@@ -8,6 +8,17 @@ function unavailable(reason: 'configuration' | 'authorization' | 'upstream' | 'm
   return null;
 }
 
+// PostgREST returns timestamptz with an explicit offset. Date.parse alone
+// accepts bare numbers and silently rolls invalid days into the next month.
+function isQuotaReset(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return false;
+  // Check the calendar day before applying the offset, which can cross midnight.
+  const day = match[1];
+  return new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) === day;
+}
+
 export async function consumeQuota(actorKey: string, limit: number, windowSeconds: number, intentRequestId?: string) {
   const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!SUPABASE_URL || !secret) return unavailable('configuration');
@@ -33,7 +44,7 @@ export async function consumeQuota(actorKey: string, limit: number, windowSecond
     }
     if (typeof allowed !== 'boolean' || typeof remaining !== 'number' || !Number.isInteger(remaining)) return unavailable('malformed');
     if (remaining < 0 || remaining >= limit || (!allowed && remaining !== 0)) return unavailable('malformed');
-    if (typeof resetAt !== 'string' || !Number.isFinite(Date.parse(resetAt)) || /[\r\n]/.test(resetAt)) return unavailable('malformed');
+    if (!isQuotaReset(resetAt)) return unavailable('malformed');
     return { duplicate: false, allowed, remaining, resetAt };
   } catch (error) {
     const name = error && typeof error === 'object' && 'name' in error ? error.name : null;
