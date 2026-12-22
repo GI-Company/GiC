@@ -52,6 +52,6 @@ test('verified subscriptions preserve opt-outs and existing free account behavio
     const {res, effects} = await submit(() => Response.json(rows));
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-ratelimit-limit'), String(limit));
-    assert.deepEqual(effects, limit === 10 ? ['consume_inference_quota', 'loosemouth_usage_events'] : ['consume_inference_quota']);
+    assert.deepEqual(effects, rows.length > 0 && limit === 10 ? ['consume_inference_quota', 'loosemouth_usage_events'] : ['consume_inference_quota']);
   }
 });
