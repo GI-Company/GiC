@@ -6,7 +6,7 @@ import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSetti
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
 import { calculateIsotopeEnvelope, type MassSpectrum } from '@/lib/virtual-lab-mass-spec';
-import { parseInstrumentText, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 
 const MultiScaleWorld=dynamic(()=>import('./MultiScaleWorld'),{ssr:false,loading:()=> <div className="rounded-xl bg-slate-100 p-8 text-sm">Initializing world navigator…</div>});
 const RhodopsinWorkbench=dynamic(()=>import('./RhodopsinWorkbench'));
@@ -109,7 +109,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    if(file.size>2000000)throw new Error('Maximum supported file size is 2 MB.');
    const bytes=await file.arrayBuffer();
    if(revision!==importRevision.current)return;
-   const parsed=parseInstrumentText(new TextDecoder().decode(bytes),file.name);
+   const parsed=parseInstrumentBytes(bytes,file.name);
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
    if(revision!==importRevision.current)return;
    setInstrument(parsed);setFilename(file.name);setFileHash(hash);setSeriesIndex(0);
@@ -145,7 +145,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
     {spectrum&&<><div className="grid gap-3 sm:grid-cols-3">{[['Monoisotopic m/z',spectrum.monoisotopic_mz.toFixed(6)],['Peak clusters',String(spectrum.peaks.length)],['Probability retained',(100*spectrum.displayed_probability).toFixed(3)+'%']].map(([label,value])=><div key={label} className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 font-mono text-lg font-semibold">{value}</p></div>)}</div><IsotopePlot spectrum={spectrum}/><div className="max-h-64 overflow-auto rounded-xl border border-slate-200"><table className="w-full text-left text-xs"><thead><tr className="bg-slate-100"><th className="p-2">Nominal shift</th><th className="p-2">m/z</th><th className="p-2">Intensity</th><th className="p-2">Probability</th></tr></thead><tbody>{spectrum.peaks.map(p=><tr key={p.nominal_shift} className="border-t border-slate-100"><td className="p-2">{p.nominal_shift}</td><td className="p-2 font-mono">{p.mz.toFixed(6)}</td><td className="p-2">{p.relative_intensity.toFixed(3)}%</td><td className="p-2">{p.probability.toExponential(3)}</td></tr>)}</tbody></table></div><button type="button" onClick={()=>download('isotope-envelope-'+spectrum.formula+'.json',JSON.stringify(spectrum,null,2))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Export spectrum</button><p className="text-xs leading-5 text-slate-600">{spectrum.limitations}</p></>}
    </section>}
    {tab==='instrument'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-    <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. No upload to Gemini or the GIC server.</p>
+    <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load UTF-8 CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. No upload to Gemini or the GIC server.</p>
     <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>{
       const file=e.currentTarget.files?.[0];
       e.currentTarget.value='';
