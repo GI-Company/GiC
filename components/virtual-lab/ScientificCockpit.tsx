@@ -6,7 +6,7 @@ import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSetti
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
 import { calculateIsotopeEnvelope, type MassSpectrum } from '@/lib/virtual-lab-mass-spec';
-import { parseInstrumentText, instrumentStatistics, instrumentSeries, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { parseInstrumentText, instrumentStatistics, instrumentSeries, instrumentPlotSamples, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 
 const MultiScaleWorld=dynamic(()=>import('./MultiScaleWorld'),{ssr:false,loading:()=> <div className="rounded-xl bg-slate-100 p-8 text-sm">Initializing world navigator…</div>});
 const RhodopsinWorkbench=dynamic(()=>import('./RhodopsinWorkbench'));
@@ -47,7 +47,7 @@ function ImportedSignal({entries}:{entries:Reading[]}){
  const {channel, unit}=entries[0];
  const minX=Math.min(...entries.map(x=>x.time)),maxX=Math.max(...entries.map(x=>x.time));
  const minY=Math.min(...entries.map(x=>x.value)),maxY=Math.max(...entries.map(x=>x.value));
- const pts=entries.filter((_,i)=>i%Math.max(1,Math.ceil(entries.length/750))===0);
+ const pts=instrumentPlotSamples(entries);
  const points=pts.map(r=>String(50+(r.time-minX)/Math.max(1e-8,maxX-minX)*690)+','+String(229-(r.value-minY)/Math.max(1e-8,maxY-minY)*195)).join(' ');
  return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit}>
   <line x1="50" x2="740" y1="230" y2="230" stroke="#94a3b8"/><line x1="50" x2="50" y1="25" y2="230" stroke="#94a3b8"/>
@@ -55,7 +55,7 @@ function ImportedSignal({entries}:{entries:Reading[]}){
    <polyline points={points} fill="none" stroke="#4ade80" strokeWidth="2"/>}
   <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX.toFixed(2)}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX.toFixed(2)} time units</text>
   <text x="43" y="30" textAnchor="end" fontSize="11" fill="#cbd5e1">{maxY.toPrecision(3)}</text>
- </svg><figcaption className="mt-2 break-all text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.</figcaption></figure>;
+ </svg><figcaption className="mt-2 break-all text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.{pts.length < entries.length && <> Showing {pts.length} of {entries.length} readings, including endpoints and local minima and maxima. Statistics use all readings in this series.</>}</figcaption></figure>;
 }
 export default function ScientificCockpit({accessToken, activeTab, embedded=false, onTabChange}:{
  accessToken:string; activeTab?:CockpitTab; embedded?:boolean; onTabChange?:(tab:CockpitTab)=>void;
