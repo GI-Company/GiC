@@ -176,6 +176,21 @@ test('Instrument statistics retain finite means and population deviations across
  assert.equal(stats([-1e16-2,-1e16]).standard_deviation,1);
  assert.equal(stats([2,4,4,4,5,5,7,9]).standard_deviation,2);
  assert.equal(stats([0]).standard_deviation,0);
+ for(const sign of [-1,1]){
+  const tiny=sign*Number.MIN_VALUE;
+  assert.equal(stats([Number.MAX_VALUE,-Number.MAX_VALUE,4*tiny,0]).mean,tiny);
+  assert.equal(stats([Number.MAX_VALUE,-Number.MAX_VALUE,3*tiny,3*tiny]).mean,2*tiny);
+ }
+});
+
+test('Instrument statistics avoid argument limits when called directly on large series',()=>{
+ const {instrumentStatistics}=harness().load('lib/virtual-lab-instruments');
+ const series=Array(200000).fill({value:1,channel:'A',unit:'V'});
+ series[0]={...series[0],value:-1};
+ const result=instrumentStatistics(series);
+ assert.equal(result.min,-1);
+ assert.equal(result.max,1);
+ assert.equal(result.mean,199998/200000);
 });
 
 test('Instrument axes use the full range for tiny and extreme finite signals',()=>{
