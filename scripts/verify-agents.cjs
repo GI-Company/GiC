@@ -160,6 +160,24 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument statistics retain finite means and population deviations across scales',()=>{
+ const {instrumentStatistics,parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const stats=values=>instrumentStatistics(parseInstrumentText(['value',...values].join('\n'),'samples.csv').readings);
+ for(const magnitude of [1e-200,1e200,Number.MAX_VALUE]){
+  const flat=stats([magnitude,magnitude,magnitude]);
+  assert.equal(flat.mean,magnitude);
+  assert.equal(flat.standard_deviation,0);
+  const symmetric=stats([-magnitude,magnitude]);
+  assert.equal(symmetric.mean,0);
+  assert.equal(symmetric.standard_deviation,magnitude);
+ }
+ assert.equal(stats([1e16,1,-1e16]).mean,1/3);
+ assert.equal(stats([1e16,1e16+2]).standard_deviation,1);
+ assert.equal(stats([-1e16-2,-1e16]).standard_deviation,1);
+ assert.equal(stats([2,4,4,4,5,5,7,9]).standard_deviation,2);
+ assert.equal(stats([0]).standard_deviation,0);
+});
+
 test('Instrument axes use the full range for tiny and extreme finite signals',()=>{
  const {instrumentAxisFraction:position}=harness().load('lib/virtual-lab-instruments');
  for(const [min,max] of [[0,1e-12],[0,Number.MIN_VALUE],[1,1+Number.EPSILON],[-Number.MAX_VALUE,Number.MAX_VALUE],[-10,-1]]){
