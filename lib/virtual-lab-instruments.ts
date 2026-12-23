@@ -135,3 +135,11 @@ export function instrumentPlotSamples(rows: Reading[]): Reading[] {
  samples.push(rows[rows.length - 1]);
  return samples;
 }
+
+// Map finite readings to the full axis, even below 1e-8 or across an overflowing span.
+export function instrumentAxisFraction(value: number, min: number, max: number): number {
+ if (min === max) return 0;
+ const span = max - min;
+ if (Number.isFinite(span)) return (value - min) / span;
+ return (value / 2 - min / 2) / (max / 2 - min / 2);
+}

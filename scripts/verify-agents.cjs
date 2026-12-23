@@ -160,6 +160,17 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument axes use the full range for tiny and extreme finite signals',()=>{
+ const {instrumentAxisFraction:position}=harness().load('lib/virtual-lab-instruments');
+ for(const [min,max] of [[0,1e-12],[0,Number.MIN_VALUE],[1,1+Number.EPSILON],[-Number.MAX_VALUE,Number.MAX_VALUE],[-10,-1]]){
+  assert.equal(position(min,min,max),0);
+  assert.equal(position(max,min,max),1);
+ }
+ assert.equal(position(0,-Number.MAX_VALUE,Number.MAX_VALUE),0.5);
+ assert.equal(position(2.5e-13,0,1e-12),0.25);
+ assert.equal(position(7,7,7),0);
+});
+
 test('Instrument plots preserve endpoints and local extrema in source order',()=>{
  const {instrumentPlotSamples}=harness().load('lib/virtual-lab-instruments');
  const rows=Array.from({length:12000},(_,index)=>({index,time:12000-index,value:0,channel:'A',unit:'V'}));
