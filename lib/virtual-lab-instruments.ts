@@ -64,6 +64,17 @@ function normalizeReading(row:Record<string,unknown>){
  }
  return true;
 }
+// Replacement characters can silently combine distinct channels or units.
+export function parseInstrumentBytes(bytes: ArrayBuffer, filename: string): InstrumentImport {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('Cannot read this file as UTF-8. Re-export the original data as UTF-8 CSV or JSONL and try again.');
+  }
+  return parseInstrumentText(text, filename);
+}
+
 export function parseInstrumentText(text:string,filename:string):InstrumentImport{
  if(!text.trim()||text.length>2000000)throw new Error('Select a nonempty data file no larger than 2 MB.');
  if(!/\.(csv|jsonl)$/i.test(filename))throw new Error('Supported formats: CSV or JSONL.');
