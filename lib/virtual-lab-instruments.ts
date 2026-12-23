@@ -103,14 +103,68 @@ export function instrumentSeries(rows: Reading[]) {
  return Array.from(groups.values());
 }
 
+// Neumaier summation retains small contributions when opposite readings cancel.
+function compensatedSum(values: number[]) {
+ let sum = 0, correction = 0;
+ for (const value of values) {
+  const next = sum + value;
+  correction += Math.abs(sum) >= Math.abs(value)
+   ? (sum - next) + value
+   : (value - next) + sum;
+  sum = next;
+ }
+ return sum + correction;
+}
+
+function instrumentMean(values: number[], divisor: number) {
+ if (divisor === 1) return compensatedSum(values) / values.length;
+ // Preserve bits lost when dividing subnormal readings. After cancellation
+ // restore the original units before division to avoid rounding twice.
+ let remainder = 0;
+ const scaled = values.map(value => {
+  const part = value / divisor;
+  remainder += value - part * divisor;
+  return part;
+ });
+ const total = compensatedSum(scaled);
+ if (Math.abs(total) <= Number.MAX_VALUE / divisor) {
+  return (total * divisor + remainder) / values.length;
+ }
+ // Here the total exceeds the finite range and the subnormal remainder
+ // is too small to affect the result.
+ return (total / values.length) * divisor;
+}
+
 export function instrumentStatistics(rows:Reading[]){
  if(!rows.length)throw new Error('No readings.');
  if(rows.some(r=>r.unit!==rows[0].unit || r.channel!==rows[0].channel)) {
   throw new Error('Select readings from a single channel and unit.');
  }
- let sum=0,min=Infinity,max=-Infinity;for(const r of rows){sum+=r.value;min=Math.min(min,r.value);max=Math.max(max,r.value);}
- const mean=sum/rows.length;
- return {count:rows.length,min,max,mean,standard_deviation:Math.sqrt(rows.reduce((a,r)=>a+(r.value-mean)**2,0)/rows.length)};
+ const count = rows.length;
+ const values = rows.map(row => row.value);
+ let min = Infinity, max = -Infinity;
+ for (const value of values) {
+  min = Math.min(min, value);
+  max = Math.max(max, value);
+ }
+ if (min === max) return {count, min, max, mean: min, standard_deviation: 0};
+
+ // Only scale the sum when it risks overflow. Powers of two preserve binary precision.
+ const magnitude = Math.max(Math.abs(min), Math.abs(max));
+ const divisor = magnitude > Number.MAX_VALUE / count / 2 ? 2 ** (1 + Math.ceil(Math.log2(count))) : 1;
+ const average = instrumentMean(values, divisor);
+ const mean = Math.min(max, Math.max(min, average));
+
+ // Remove any shared offset before normalizing so even adjacent readings stay distinct.
+ // With mixed signs, centering at zero avoids overflowing the range.
+ const origin = min > 0 ? min : max < 0 ? max : 0;
+ const scale = Math.max(max - origin, origin - min);
+ const normalized = values.map(v => (v - origin) / scale);
+ const center = compensatedSum(normalized) / count;
+ const variance = compensatedSum(normalized.map(v => (v - center) ** 2)) / count;
+ // Population variance of values in [-1, 1] is at most one, modulo rounding.
+ const standard_deviation = Math.sqrt(Math.min(1, variance)) * scale;
+ return {count, min, max, mean, standard_deviation};
 }
 
 // Reserve both endpoints and two extrema per contiguous group of samples.
