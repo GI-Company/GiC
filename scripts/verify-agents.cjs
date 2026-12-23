@@ -171,12 +171,28 @@ test('Instrument plots preserve endpoints and local extrema in source order',()=
   const input=rows.slice(0,size);
   const samples=instrumentPlotSamples(input);
   assert.ok(samples.length<=750);
-  assert.equal(samples[0],rows[0]);
-  assert.equal(samples.at(-1),rows[size-1]);
+  assert.deepEqual(samples[0],rows[0]);
+  assert.deepEqual(samples.at(-1),rows[size-1]);
   assert.ok(samples.every((r,i)=>!i||r.index>samples[i-1].index));
   assert.deepEqual(Array.from(samples.filter(r=>r.value!==0),r=>r.index),input.filter(r=>r.value!==0).map(r=>r.index));
   if(size<=750)assert.equal(samples.length,size);
  }
+});
+
+test('Instrument plots retain both extrema of each varying nonzero group',()=>{
+ const {instrumentPlotSamples}=harness().load('lib/virtual-lab-instruments');
+ const rows=[{index:0,value:1}];
+ const expected=[0];
+ // Three readings per group, with the middle value never an extremum.
+ for(let i=0;i<374;i++){
+  const start=rows.length;
+  for(const offset of (i%2 ? [3,2,1] : [1,2,3]))rows.push({index:rows.length,value:10*i+offset});
+  expected.push(start,start+2);
+ }
+ expected.push(rows.length);
+ rows.push({index:rows.length,value:1});
+ const samples=instrumentPlotSamples(rows);
+ assert.deepEqual(Array.from(samples,r=>[r.index,r.value]),expected.map(i=>[i,rows[i].value]));
 });
 
 test('Instrument imports distinguish missing times from malformed times',()=>{
