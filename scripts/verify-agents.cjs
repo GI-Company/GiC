@@ -135,6 +135,21 @@ test('synthetic optics are deterministic, bounded, and respond to illumination',
  assert.ok(dark.pixels.every(v=>v===4));assert.ok(a.statistics.mean>dark.statistics.mean);assert.ok(saturated.statistics.saturated>0);
  for(const settings of [{exposure:0,laser:10,gain:1},{exposure:2,laser:101,gain:1},{exposure:2,laser:10,gain:Infinity}])assert.throws(()=>optics.simulateOpticalFrame(settings,1));
 });
+test('session cancellation interrupts ledger creation and verification between digests', async () => {
+  const ledger = harness().load('lib/virtual-lab-ledger');
+  const entries = [{ kind: 'note' }, { kind: 'simulation' }];
+  const bundle = await ledger.createEvidenceLedger(entries);
+  for (const start of [
+    signal => ledger.createEvidenceLedger(entries, signal),
+    signal => ledger.verifyEvidenceLedger(bundle, signal),
+  ]) {
+    const controller = new AbortController();
+    const pending = start(controller.signal);
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+  }
+});
+
 test('ledger checks actual artifact bytes, genesis, missing artifacts and chain ordering',async()=>{
  const ledger=harness().load('lib/virtual-lab-ledger'),entries=[{state:'SIMULATED',value:1},{state:'UNKNOWN',value:2}];
  const pristine=await ledger.createEvidenceLedger(entries);assert.equal((await ledger.verifyEvidenceLedger(pristine)).valid,true);

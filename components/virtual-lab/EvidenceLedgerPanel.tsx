@@ -23,6 +23,7 @@ export default function EvidenceLedgerPanel({ entries }: { entries: unknown[] })
   }, [entries]);
 
   function beginCheck(label: string) {
+    sessionExport.current?.abort();
     sessionExport.current = null;
     setBusy(true);
     setSource(label);
@@ -56,11 +57,11 @@ export default function EvidenceLedgerPanel({ entries }: { entries: unknown[] })
     const controller = new AbortController();
     sessionExport.current = controller;
     try {
-      const value = await createEvidenceLedger(entries);
+      const value = await createEvidenceLedger(entries, controller.signal);
       if (controller.signal.aborted) return;
       const file = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
       if (file.size > 2000000) { setError('Ledger exceeds the 2 MB export/import limit. Export fewer entries.'); return; }
-      const verified = await verifyEvidenceLedger(value);
+      const verified = await verifyEvidenceLedger(value, controller.signal);
       if (controller.signal.aborted) return;
       setResult(verified);
       if (!verified.valid) return;
