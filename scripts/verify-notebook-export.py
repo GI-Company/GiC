@@ -1,0 +1,77 @@
+"""Local-only Playwright test. In a disposable copy with dependencies installed,
+create app/local-check/page.tsx with these two lines, then run Next dev on
+127.0.0.1:3972. Never deploy the fixture.
+
+import ScientificCockpit from '@/components/virtual-lab/ScientificCockpit';
+export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken="" embedded/>}
+"""
+import hashlib
+import json
+import os
+import runpy
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+helpers = runpy.run_path(str(Path(__file__).with_name('verify-lab-evidence.py')))
+origin = 'http://127.0.0.1:3972'
+
+
+def check(browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, service_workers='block')
+    page.route('**/*', lambda r: r.continue_() if (
+        r.request.method == 'GET' and r.request.url.startswith(origin + '/')
+        and not r.request.url.startswith(origin + '/api/')
+    ) else r.abort())
+    page.goto(origin + '/local-check', wait_until='networkidle', timeout=60000)
+    export = page.get_by_role('button', name='Export with SHA-256')
+    digest = page.get_by_text('Export SHA-256:')
+    page.evaluate("""() => {
+        window.downloadClicks = 0;
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+            if (this.download) window.downloadClicks++;
+            return click.call(this);
+        };
+    }""")
+
+    def note(value):
+        page.get_by_label('Research note').fill(value)
+        page.get_by_role('button', name='Add note').click()
+
+    note('old')
+    for action in ['clear', 'edit']:
+        helpers['pause_next_digest'](page)
+        export.click()
+        page.wait_for_function('!!window.pendingDigest')
+        if action == 'clear':
+            page.get_by_role('button', name='Clear session').click()
+        else:
+            note('updated')
+        helpers['finish_digest'](page)
+        assert page.evaluate('window.downloadClicks') == 0, 'Stale download after ' + action
+        expect(digest).to_have_count(0)
+        if action == 'clear':
+            note('new')
+
+    with page.expect_download() as download:
+        export.click()
+    bundle = json.loads(download.value.path().read_bytes())
+    assert [e['summary'] for e in bundle['payload']['events']] == ['new', 'updated']
+    raw = json.dumps(bundle['payload'], separators=(',', ':')).encode()
+    assert hashlib.sha256(raw).hexdigest() == bundle['sha256']
+    expect(digest).to_contain_text(bundle['sha256'])
+    page.evaluate("() => { URL.createObjectURL = () => { throw Error('unavailable') } }")
+    export.click()
+    expect(page.get_by_role('alert').filter(has_text='notebook')).to_be_visible()
+    expect(digest).to_have_count(0)
+    print('Clear, edit, current download, SHA-256 and download failure passed')
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        try:
+            check(browser)
+        finally:
+            browser.close()
