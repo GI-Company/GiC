@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createEvidenceLedger, verifyEvidenceLedger, type EvidenceLedger } from '@/lib/virtual-lab-ledger';
 const examples = [
   { id: 'pristine', label: 'Unchanged bundle' }, { id: 'artifact', label: 'Alter artifact bytes' },
@@ -9,7 +9,22 @@ export default function EvidenceLedgerPanel({ entries }: { entries: unknown[] })
   const [result, setResult] = useState<Awaited<ReturnType<typeof verifyEvidenceLedger>> | null>(null);
   const [bundle, setBundle] = useState<EvidenceLedger | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [source, setSource] = useState('');
+  // Only exports depend on the current session. Keep imported ledgers and examples intact.
+  const sessionExport = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (sessionExport.current) {
+      sessionExport.current = null;
+      setBusy(false);
+      setBundle(null);
+      setResult(null);
+      setError('');
+    }
+    return () => sessionExport.current?.abort();
+  }, [entries]);
+
   function beginCheck(label: string) {
+    sessionExport.current?.abort();
+    sessionExport.current = null;
     setBusy(true);
     setSource(label);
     setError('');
@@ -39,15 +54,30 @@ export default function EvidenceLedgerPanel({ entries }: { entries: unknown[] })
   }
   async function exportLedger() {
     beginCheck('Session export');
+    const controller = new AbortController();
+    sessionExport.current = controller;
     try {
-      const value = await createEvidenceLedger(entries);
-      const serialized = JSON.stringify(value, null, 2);
-      if (new Blob([serialized]).size > 2000000) throw new Error('Ledger exceeds the 2 MB export/import limit; clear the session or export fewer entries.');
-      setBundle(value); setResult(await verifyEvidenceLedger(value));
-      const url = URL.createObjectURL(new Blob([serialized], { type: 'application/json' })), a = document.createElement('a');
-      a.href = url; a.download = 'gic-evidence-ledger.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (cause) { setError((cause as Error).message); }
-    finally { setBusy(false); }
+      const value = await createEvidenceLedger(entries, controller.signal);
+      if (controller.signal.aborted) return;
+      const file = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
+      if (file.size > 2000000) { setError('Ledger exceeds the 2 MB export/import limit. Export fewer entries.'); return; }
+      const verified = await verifyEvidenceLedger(value, controller.signal);
+      if (controller.signal.aborted) return;
+      setResult(verified);
+      if (!verified.valid) return;
+      setBundle(value);
+      const url = URL.createObjectURL(file);
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'gic-evidence-ledger.json';
+        a.click();
+      } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    } catch {
+      if (!controller.signal.aborted) setError('Unable to export the ledger. Check the 2 MB limit and browser download permissions.');
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
   }
   return <section className="space-y-4 rounded-xl border border-slate-700 bg-slate-950 p-4 text-slate-100">
     <h4 className="font-semibold">Evidence ledger &amp; tamper checks</h4><p className="text-sm leading-6 text-slate-300">Calculate SHA-256 hashes over actual artifact bytes and event links. These portable browser ledgers are unsigned JSON, not authenticated .vlab archives.</p>

@@ -39,6 +39,40 @@ def check(browser):
         page.get_by_role('textbox', name='Research note', exact=True).fill(value)
         page.get_by_role('button', name='Add note').click()
 
+    ledger = page.get_by_role('button', name='Export session as hash-linked ledger')
+    clear = page.get_by_role('button', name='Clear session')
+    # Each entry needs two digests to build the ledger and two to verify it.
+    for action, skip in [('clear', 3), ('edit', 0), ('edit', 3)]:
+        note('private')
+        helpers['pause_next_digest'](page, skip=skip)
+        ledger.click()
+        page.wait_for_function('!!window.pendingDigest')
+        if action == 'clear':
+            clear.click()
+        else:
+            note('changed')
+        helpers['finish_digest'](page)
+        if action == 'edit':
+            expect(ledger).to_be_enabled()
+        assert page.evaluate('window.downloadClicks') == 0, 'Stale ledger download after ' + action
+        expect(page.get_by_text('CHECKSUMS_MATCH')).to_have_count(0)
+        expect(page.get_by_text('Inspect artifacts, chain and root')).to_have_count(0)
+        clear.click()
+
+    note('current')
+    with page.expect_download() as saved:
+        ledger.click()
+    data = json.loads(Path(saved.value.path()).read_bytes())
+    assert [json.loads(a['content'])['summary'] for a in data['artifacts']] == ['current']
+    expect(page.get_by_text('CHECKSUMS_MATCH')).to_be_visible()
+    note('changed')
+    expect(page.get_by_text('CHECKSUMS_MATCH')).to_have_count(0)
+    page.get_by_label('Verify a saved ledger').set_input_files(saved.value.path())
+    expect(page.get_by_text('CHECKSUMS_MATCH')).to_be_visible()
+    note('another change')
+    expect(page.get_by_text('CHECKSUMS_MATCH')).to_be_visible()
+    clear.click()
+    page.evaluate('window.downloadClicks = 0')
     note('old')
     for action in ['clear', 'edit']:
         helpers['pause_next_digest'](page)
