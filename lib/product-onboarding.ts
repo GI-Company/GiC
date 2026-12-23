@@ -43,7 +43,7 @@ export function inferenceExamples(payload: ReturnType<typeof miniRequest>) {
     ].join(' \\\n'),
     python: [
       'import json', 'import urllib.request', '',
-      '# Standard library only. Outputs are cumulative, not token deltas.',
+      '# Each update replaces the previous answer. Print only the final result.',
       `payload = json.loads(${JSON.stringify(json)})`,
       'request = urllib.request.Request(',
       `    ${JSON.stringify(url)},`,
@@ -56,8 +56,13 @@ export function inferenceExamples(payload: ReturnType<typeof miniRequest>) {
       '        event = json.loads(line)',
       '        if "error" in event:',
       '            raise RuntimeError(event["error"])',
-      '        if "text" in event:',
+      '        if event.get("done") is True:',
+      '            if not isinstance(event.get("text"), str):',
+      '                raise RuntimeError("Invalid final INTENT response")',
       '            print(event["text"], flush=True)',
+      '            break',
+      '    else:',
+      '        raise RuntimeError("INTENT stream ended before completion")',
     ].join('\n'),
   };
 }
