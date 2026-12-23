@@ -160,6 +160,25 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
+test('Instrument plots preserve endpoints and local extrema in source order',()=>{
+ const {instrumentPlotSamples}=harness().load('lib/virtual-lab-instruments');
+ const rows=Array.from({length:12000},(_,index)=>({index,time:12000-index,value:0,channel:'A',unit:'V'}));
+ rows[111].value=10;
+ rows[112].value=-5;
+ rows[9011].value=-2;
+ rows[9012].value=3;
+ for(const size of [1,750,751,1499,12000]){
+  const input=rows.slice(0,size);
+  const samples=instrumentPlotSamples(input);
+  assert.ok(samples.length<=750);
+  assert.equal(samples[0],rows[0]);
+  assert.equal(samples.at(-1),rows[size-1]);
+  assert.ok(samples.every((r,i)=>!i||r.index>samples[i-1].index));
+  assert.deepEqual(Array.from(samples.filter(r=>r.value!==0),r=>r.index),input.filter(r=>r.value!==0).map(r=>r.index));
+  if(size<=750)assert.equal(samples.length,size);
+ }
+});
+
 test('Instrument imports distinguish missing times from malformed times',()=>{
  const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
  const csv='value,time\n9,broken\n3,0\n4, \n5,-0.25\n6,1e999';

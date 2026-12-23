@@ -112,3 +112,26 @@ export function instrumentStatistics(rows:Reading[]){
  const mean=sum/rows.length;
  return {count:rows.length,min,max,mean,standard_deviation:Math.sqrt(rows.reduce((a,r)=>a+(r.value-mean)**2,0)/rows.length)};
 }
+
+// Reserve both endpoints and two extrema per contiguous group of samples.
+// Use source order even when timestamps repeat or go backwards.
+export function instrumentPlotSamples(rows: Reading[]): Reading[] {
+ const limit = 750;
+ if (rows.length <= limit) return rows;
+ const groups = (limit - 2) / 2;
+ const interior = rows.length - 2;
+ const samples = [rows[0]];
+ let start = 1;
+ for (let group = 1; group <= groups; group++) {
+  const end = 1 + Math.floor(group * interior / groups);
+  let low = start, high = start;
+  for (let i = start + 1; i < end; i++) {
+   if (rows[i].value < rows[low].value) low = i;
+   if (rows[i].value >= rows[high].value) high = i;
+  }
+  samples.push(rows[Math.min(low, high)], rows[Math.max(low, high)]);
+  start = end;
+ }
+ samples.push(rows[rows.length - 1]);
+ return samples;
+}
