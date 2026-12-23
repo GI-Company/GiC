@@ -36,7 +36,7 @@ def check(browser):
     }""")
 
     def note(value):
-        page.get_by_label('Research note').fill(value)
+        page.get_by_role('textbox', name='Research note', exact=True).fill(value)
         page.get_by_role('button', name='Add note').click()
 
     note('old')
@@ -56,15 +56,24 @@ def check(browser):
 
     with page.expect_download() as download:
         export.click()
-    bundle = json.loads(download.value.path().read_bytes())
+    bundle = json.loads(Path(download.value.path()).read_bytes())
     assert [e['summary'] for e in bundle['payload']['events']] == ['new', 'updated']
     raw = json.dumps(bundle['payload'], separators=(',', ':')).encode()
     assert hashlib.sha256(raw).hexdigest() == bundle['sha256']
     expect(digest).to_contain_text(bundle['sha256'])
+    page.evaluate("() => { HTMLAnchorElement.prototype.click = () => {} }")
+    note('manual save')
+    export.click()
+    page.get_by_text('If the download', exact=False).click()
+    fallback = page.get_by_role('textbox', name='Notebook JSON', exact=True)
+    manual = json.loads(fallback.input_value())
+    assert manual['payload']['events'][-1]['summary'] == 'manual save'
+    expect(digest).to_contain_text(manual['sha256'])
     page.evaluate("() => { URL.createObjectURL = () => { throw Error('unavailable') } }")
     export.click()
     expect(page.get_by_role('alert').filter(has_text='notebook')).to_be_visible()
     expect(digest).to_have_count(0)
+    expect(fallback).to_have_count(0)
     print('Clear, edit, current download, SHA-256 and download failure passed')
 
 
