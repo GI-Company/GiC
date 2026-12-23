@@ -33,3 +33,9 @@ test('Mini never promotes progress after EOF, malformed completion or an error',
   await assert.rejects(read(draft + 'private content\n'), { message: 'Invalid inference response. Please try again.' });
   await assert.rejects(read('x'.repeat(200000)), /Invalid inference response/);
 });
+
+test('Mini reports invalid UTF-8 consistently during decoding and at EOF', async () => {
+  for (const bytes of [Uint8Array.of(0xff), Uint8Array.of(0xf0, 0x9f)]) {
+    await assert.rejects(read(bytes), { message: 'Invalid inference response. Please try again.' });
+  }
+});

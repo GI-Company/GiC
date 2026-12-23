@@ -30,7 +30,8 @@ export async function readMiniAnswer(body: ReadableStream<Uint8Array>, progress:
   try {
     while (true) {
       const chunk = await reader.read();
-      pending += decoder.decode(chunk.value, { stream: !chunk.done });
+      try { pending += decoder.decode(chunk.value, { stream: !chunk.done }); }
+      catch { throw invalid(); }
       let end: number;
       while ((end = pending.indexOf('\n')) !== -1) {
         if (end > maxLine) throw invalid();
