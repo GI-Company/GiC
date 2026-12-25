@@ -82,6 +82,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   window.addEventListener('hashchange',onHash);
   return()=>window.removeEventListener('hashchange',onHash);
  },[onTabChange]);
+ const sessionRevision=useRef(0);
  const [ledgerRevision,setLedgerRevision]=useState(0);
  const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[spectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
  const importRevision=useRef(0);
@@ -99,6 +100,8 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  const selected=series[seriesIndex];
  const stats=useMemo(()=>selected?instrumentStatistics(selected):null,[selected]);
  function record(kind:string,state:Event['state'],summary:string,payload:unknown){
+  // Workbench callbacks capture the session in which the run started.
+  if(ledgerRevision!==sessionRevision.current)return;
   setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
   invalidateExport();
  }
@@ -114,7 +117,8 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   importRevision.current++;
   setEvents([]);
   invalidateExport();
-  setLedgerRevision(n=>n+1);
+  sessionRevision.current++;
+  setLedgerRevision(sessionRevision.current);
  }
  async function importFile(file?:File){
   if(!file)return;

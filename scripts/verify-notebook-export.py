@@ -68,6 +68,27 @@ def check(browser):
     expect(page.get_by_text('fresh', exact=True)).to_be_visible()
     clear.click()
 
+    optics = page.get_by_role('tab', name='Optical cockpit')
+    generate = page.get_by_role('button', name='Generate simulated frame')
+    optics.click()
+    helpers['pause_next_digest'](page)
+    generate.click()
+    page.wait_for_function('!!window.pendingDigest')
+    notebook.click()
+    clear.click()
+    note('after frame')
+    helpers['finish_digest'](page)
+    optics.click()
+    expect(generate).to_be_enabled()
+    notebook.click()
+    expect(page.get_by_text('Generated a synthetic optical frame')).to_have_count(0)
+    expect(page.get_by_text('after frame', exact=True)).to_be_visible()
+    optics.click()
+    generate.click()
+    notebook.click()
+    expect(page.get_by_text('Generated a synthetic optical frame')).to_have_count(1)
+    clear.click()
+
     # Each entry needs two digests to build the ledger and two to verify it.
     for action, skip in [('clear', 3), ('edit', 0), ('edit', 3)]:
         note('private')
