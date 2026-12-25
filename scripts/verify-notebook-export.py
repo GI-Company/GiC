@@ -3,7 +3,7 @@ create app/local-check/page.tsx with these two lines, then run Next dev on
 127.0.0.1:3972. Never deploy the fixture.
 
 import ScientificCockpit from '@/components/virtual-lab/ScientificCockpit';
-export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken="" embedded/>}
+export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken=""/>}
 """
 import hashlib
 import json
@@ -41,6 +41,54 @@ def check(browser):
 
     ledger = page.get_by_role('button', name='Export session as hash-linked ledger')
     clear = page.get_by_role('button', name='Clear session')
+    instruments = page.get_by_role('tab', name='Instrument analysis')
+    notebook = page.get_by_role('tab', name='Evidence notebook')
+    dataset = page.get_by_label('Select numeric dataset')
+    sample = {'name': 'sensor.csv', 'mimeType': 'text/csv', 'buffer': b'value,unit\n12,mV'}
+    instruments.click()
+    helpers['pause_next_digest'](page)
+    dataset.set_input_files(sample)
+    page.wait_for_function('!!window.pendingDigest')
+    notebook.click()
+    clear.click()
+    note('fresh')
+    helpers['finish_digest'](page)
+    expect(page.get_by_text('Instrument import', exact=False)).to_have_count(0)
+    with page.expect_download() as fresh:
+        export.click()
+    fresh_file = json.loads(Path(fresh.value.path()).read_bytes())
+    assert [e['summary'] for e in fresh_file['payload']['events']] == ['fresh']
+    page.evaluate('window.downloadClicks = 0')
+    instruments.click()
+    expect(page.get_by_label('Inspect channel and unit')).to_have_count(0)
+    dataset.set_input_files(sample)
+    expect(page.get_by_label('Inspect channel and unit')).to_be_visible()
+    notebook.click()
+    expect(page.get_by_text('Instrument import', exact=True)).to_have_count(1)
+    expect(page.get_by_text('fresh', exact=True)).to_be_visible()
+    clear.click()
+
+    optics = page.get_by_role('tab', name='Optical cockpit')
+    generate = page.get_by_role('button', name='Generate simulated frame')
+    optics.click()
+    helpers['pause_next_digest'](page)
+    generate.click()
+    page.wait_for_function('!!window.pendingDigest')
+    notebook.click()
+    clear.click()
+    note('after frame')
+    helpers['finish_digest'](page)
+    optics.click()
+    expect(generate).to_be_enabled()
+    notebook.click()
+    expect(page.get_by_text('Generated a synthetic optical frame')).to_have_count(0)
+    expect(page.get_by_text('after frame', exact=True)).to_be_visible()
+    optics.click()
+    generate.click()
+    notebook.click()
+    expect(page.get_by_text('Generated a synthetic optical frame')).to_have_count(1)
+    clear.click()
+
     # Each entry needs two digests to build the ledger and two to verify it.
     for action, skip in [('clear', 3), ('edit', 0), ('edit', 3)]:
         note('private')

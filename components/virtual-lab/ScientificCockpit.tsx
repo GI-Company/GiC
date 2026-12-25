@@ -82,6 +82,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   window.addEventListener('hashchange',onHash);
   return()=>window.removeEventListener('hashchange',onHash);
  },[onTabChange]);
+ const sessionRevision=useRef(0);
  const [ledgerRevision,setLedgerRevision]=useState(0);
  const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[spectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
  const importRevision=useRef(0);
@@ -99,6 +100,8 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  const selected=series[seriesIndex];
  const stats=useMemo(()=>selected?instrumentStatistics(selected):null,[selected]);
  function record(kind:string,state:Event['state'],summary:string,payload:unknown){
+  // Workbench callbacks capture the session in which the run started.
+  if(ledgerRevision!==sessionRevision.current)return;
   setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
   invalidateExport();
  }
@@ -108,6 +111,14 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    const result=calculateIsotopeEnvelope(formula.trim(),charge);
    setSpectrum(result);record('Isotope envelope','SIMULATED',result.formula+' · charge +'+charge+' · '+result.peaks.length+' clusters',result);
   }catch(error){setSpectrum(null);setMassError(error instanceof Error?error.message:'Calculation failed.');}
+ }
+ function clearSession(){
+  // A file still being read or hashed belongs to the previous notebook.
+  importRevision.current++;
+  setEvents([]);
+  invalidateExport();
+  sessionRevision.current++;
+  setLedgerRevision(sessionRevision.current);
  }
  async function importFile(file?:File){
   if(!file)return;
@@ -176,7 +187,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    </section>}
    <section hidden={tab!=='notebook'} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><Database size={20}/> Research notebook</h3><p className="text-sm text-slate-600">A session-level record of simulated runs, locally inspected imports and researcher notes. Exports are hashed but not signed .vlab evidence bundles.</p>
-    <div className="flex flex-wrap gap-2"><button disabled={!events.length} onClick={()=>void notebookExport()} type="button" className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/> Export with SHA-256</button><button type="button" onClick={()=>{setEvents([]);invalidateExport();setLedgerRevision(n=>n+1);}} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Clear session</button></div>
+    <div className="flex flex-wrap gap-2"><button disabled={!events.length} onClick={()=>void notebookExport()} type="button" className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/> Export with SHA-256</button><button type="button" onClick={clearSession} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Clear session</button></div>
     {exportError&&<p role="alert" className="text-sm text-red-700">{exportError}</p>}
     {notebookFile&&<div className="space-y-2">
      <p role="status" className="break-all font-mono text-xs">Export SHA-256: {notebookFile.hash}</p>
