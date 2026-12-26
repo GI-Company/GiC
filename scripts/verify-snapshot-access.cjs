@@ -19,19 +19,24 @@ test('notebook RLS, write scopes, integrity and storage budget', async () => {
       create function auth.uid() returns uuid language sql stable as
         $$select current_setting('request.jwt.claim.sub', true)::uuid$$;
       grant usage on schema auth to authenticated;
-      create table public.virtual_lab_billing_entitlements(user_id uuid,tier text,subscription_status text);
-      create table public.loosemouth_billing_entitlements(user_id uuid,tier text,subscription_status text);
-      grant select on public.virtual_lab_billing_entitlements,public.loosemouth_billing_entitlements to authenticated;
-      create function public.has_loosemouth_tier(required_tier text) returns boolean language sql stable as
-        $$select exists(select 1 from public.loosemouth_billing_entitlements
-           where user_id=auth.uid() and tier in ('paid','enhanced') and subscription_status in ('active','trialing')
-           and required_tier='paid')$$;
+      -- These unrelated tables are referenced by the Data API grant migration.
+      create table public.loosemouth_conversations(id uuid);
+      create table public.loosemouth_messages(id uuid);
+      create table public.loosemouth_user_preferences(id uuid);
+      create table public.loosemouth_artifacts(id uuid);
     `);
-    await db.exec(fs.readFileSync(migration,'utf8'));
-    const [a,b,c] = [randomUUID(),randomUUID(),randomUUID()];
-    await db.query('insert into auth.users values ($1), ($2), ($3)',[a,b,c]);
-    await db.query("insert into public.virtual_lab_billing_entitlements values ($1,'researcher','trialing'),($2,'laboratory','canceled')",[a,c]);
-    await db.query("insert into public.loosemouth_billing_entitlements values ($1,'enhanced','active')",[b]);
+    for (const name of [
+      '20261007_loosemouth_stripe_entitlements.sql',
+      '20261020115820_harden_data_api_grants_and_tier_function.sql',
+      '20261031_virtual_lab_product_beta.sql',
+    ]) {
+      await db.exec(fs.readFileSync(path.join(folder, name), 'utf8'));
+    }
+    await db.exec(fs.readFileSync(migration, 'utf8'));
+    const [a,b,c,free] = Array.from({length:4}, () => randomUUID());
+    await db.query('insert into auth.users values ($1), ($2), ($3), ($4)',[a,b,c,free]);
+    await db.query("insert into public.virtual_lab_billing_entitlements(user_id,tier,subscription_status) values ($1,'researcher','trialing'),($2,'laboratory','canceled')",[a,c]);
+    await db.query("insert into public.loosemouth_billing_entitlements(user_id,tier,subscription_status) values ($1,'enhanced','active')",[b]);
     const login = async id => {
       await db.exec('set role authenticated');
       await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id]);
@@ -57,8 +62,11 @@ test('notebook RLS, write scopes, integrity and storage budget', async () => {
     assert.equal((await db.query('delete from public.virtual_lab_snapshots where id=$1 returning id',[first.id])).rows.length,0);
     await assert.rejects(db.query("insert into public.virtual_lab_snapshots(owner_id) values ($1)",[a]),{code:'42501'});
     assert.equal((await save(1)).rows[0].owner_id,b);
-    await login(c);
-    await assert.rejects(save(1),{code:'42501'});
+    for (const id of [c, free]) {
+      await login(id);
+      assert.equal((await db.query(query)).rows.length, 0);
+      await assert.rejects(save(1), {code:'42501'});
+    }
     await login(a);
     assert.deepEqual((await db.query(query)).rows.map(row=>row.id),[first.id]);
     await db.exec("reset role; update public.virtual_lab_billing_entitlements set subscription_status='canceled'");
