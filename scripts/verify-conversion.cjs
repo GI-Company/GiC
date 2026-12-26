@@ -483,3 +483,36 @@ test('upgrade dismissal survives a failed write in memory and expires after thre
   now += 2;
   assert.equal(reload().shouldShowUpgradeNotice(), true);
 });
+
+test('refresh cannot replace a known account with missing or mismatched identity', async () => {
+  for (const user of [undefined, {}, {id:'other'}]) {
+    const { h, key, read, rotated } = expiredSession();
+    const { workspaceSession } = h.load('lib/browser-session');
+    const prior = { ...JSON.parse(h.storage.get(key)), user:{id:'original'} };
+    const saved = JSON.stringify(prior);
+    h.storage.set(key, saved);
+    let requests = 0;
+    h.fetch = async () => {
+      requests++;
+      return {ok:true, json:async () => ({...rotated, user})};
+    };
+    const results = await Promise.allSettled([workspaceSession(prior, true), read()]);
+    assert.deepEqual(results.map(r => r.status), ['rejected', 'rejected']);
+    assert.equal(requests, 1);
+    assert.equal(h.storage.get(key), saved);
+    h.fetch = async () => ({ok:true, json:async () => ({...rotated, user:prior.user})});
+    assert.equal(await read(), 'rotated');
+    assert.equal(JSON.parse(h.storage.get(key)).user.id, prior.user.id);
+  }
+});
+
+test('invalid refreshed credentials never overwrite a recoverable session', async () => {
+  for (const field of ['access_token', 'refresh_token']) {
+    for (const value of ['  ', 42, {}]) {
+      const { h, key, read, saved, rotated } = expiredSession();
+      h.fetch = async () => ({ok:true, json:async () => ({...rotated, [field]:value})});
+      await assert.rejects(read(), /could not be refreshed/);
+      assert.equal(h.storage.get(key), saved);
+    }
+  }
+});
