@@ -516,3 +516,25 @@ test('invalid refreshed credentials never overwrite a recoverable session', asyn
     }
   }
 });
+
+test('invalid refresh can recover only a newer fresh rotation of the same account', async () => {
+  for (const scenario of ['same', 'expired', 'other', 'signed-out', 'unchanged']) {
+    const { h, key, rotated } = expiredSession();
+    const { browserSession } = h.load('lib/browser-session');
+    const prior = {access_token:'prior', refresh_token:'previous', user:{id:'original'}, expires_at:Date.now()/1000 + 3600};
+    const current = scenario === 'unchanged' ? prior : {
+      access_token:'winner', refresh_token:'next', user:{id:scenario === 'other' ? 'different' : 'original'},
+      expires_at:scenario === 'expired' ? 1 : prior.expires_at,
+    };
+    h.storage.set(key, JSON.stringify(prior));
+    h.fetch = async () => ({ok:true, json:async () => {
+      if (scenario === 'signed-out') h.storage.delete(key);
+      else h.storage.set(key, JSON.stringify(current));
+      return {...rotated, user:{id:'unexpected'}};
+    }});
+    const result = browserSession(prior);
+    if (scenario === 'same') assert.equal((await result).access_token, 'winner');
+    else await assert.rejects(result, /could not be refreshed/);
+    assert.equal(h.storage.get(key), scenario === 'signed-out' ? undefined : JSON.stringify(current));
+  }
+});

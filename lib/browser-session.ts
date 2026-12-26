@@ -88,6 +88,13 @@ async function rotate(snapshot: string, session: AuthSession): Promise<AuthSessi
   if (typeof next?.access_token !== 'string' || !next.access_token.trim()
     || typeof next.refresh_token !== 'string' || !next.refresh_token.trim()
     || (session.user?.id !== undefined && !sameAccount(session, next))) {
+    // Without Web Locks, another tab may have completed a valid rotation
+    // during this request. Never substitute the unchanged session on failure.
+    const latest = readStored();
+    if (latest && latest.snapshot !== snapshot) {
+      const winner = alreadyRotated(session, latest.session);
+      if (winner) return winner;
+    }
     throw new Error('Your session could not be refreshed.');
   }
   next.expires_at = next.expires_at || Math.floor(Date.now() / 1000) + (next.expires_in || 3600);
