@@ -45,13 +45,13 @@ function IsotopePlot({spectrum}:{spectrum:MassSpectrum}){
 }
 function ImportedSignal({entries}:{entries:Reading[]}){
  const {channel, unit}=entries[0];
- const {field, missing}=instrumentHorizontalAxis(entries);
+ const {coordinate, missing}=instrumentHorizontalAxis(entries);
  const axisLabel=missing ? 'sample index' : 'time';
- const coordinates=entries.map(row=>row[field]);
+ const coordinates=entries.map(coordinate);
  const minX=Math.min(...coordinates),maxX=Math.max(...coordinates);
  const minY=Math.min(...entries.map(x=>x.value)),maxY=Math.max(...entries.map(x=>x.value));
  const pts=instrumentPlotSamples(entries);
- const points=pts.map(r=>String(50+instrumentAxisFraction(r[field],minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
+ const points=pts.map(r=>String(50+instrumentAxisFraction(coordinate(r),minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
  return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', '+axisLabel+' '+minX+' to '+maxX+', values '+minY+' to '+maxY}>
   <line x1="50" x2="740" y1="230" y2="230" stroke="#94a3b8"/><line x1="50" x2="50" y1="25" y2="230" stroke="#94a3b8"/>
   {minX===maxX && minY===maxY ? <circle cx="50" cy="229" r="4" fill="#4ade80"/> :

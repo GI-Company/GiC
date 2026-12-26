@@ -30,7 +30,7 @@ for (const newline of ['\n', '\r\n']) {
   test('quoted comments cannot inject samples with ' + JSON.stringify(newline), () => {
     const csv = ['value,comment', '1,"first ""line""', '', '999,ok', 'last"', '2,ok'].join(newline);
     const data = importCsv(csv);
-    assert.deepEqual(Array.from(data.readings, r => [r.value, r.time]), [[1, 0], [2, 1]]);
+    assert.deepEqual(Array.from(data.readings, r => [r.value, r.time]), [[1, null], [2, null]]);
     assert.equal(data.rejected, 0);
   });
 }
@@ -73,7 +73,7 @@ test('JSONL handles flat and nested records without overlooking escaped duplicat
   ].join('\n');
   const result = parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'mixed.jsonl');
   assert.equal(result.rejected, 3);
-  assert.deepEqual(Array.from(result.readings, r => [r.value, r.time]), [[0, 0], [2, 1], [7, 2]]);
+  assert.deepEqual(Array.from(result.readings, r => [r.value, r.time]), [[0, null], [2, null], [7, null]]);
 });
 
 test('instrument plots never combine sample indices with timestamps in one series', () => {
@@ -81,13 +81,38 @@ test('instrument plots never combine sample indices with timestamps in one serie
   const data = importCsv('channel,value,time\nA,1,100\nB,7,0\nA,2,\nB,9,0.5\nA,3,102');
   const [mixed, timed] = instrumentSeries(data.readings);
   const axis = instrumentHorizontalAxis(mixed);
-  assert.equal(axis.field, 'index');
   assert.equal(axis.missing, 1);
-  assert.deepEqual(Array.from(mixed, row => row[axis.field]), [0, 2, 4]);
-  assert.deepEqual(Array.from(mixed, row => row.time), [100, 2, 102]);
-  assert.equal(instrumentHorizontalAxis(timed).field, 'time');
+  assert.deepEqual(Array.from(mixed, axis.coordinate), [0, 2, 4]);
+  assert.deepEqual(Array.from(mixed, row => row.time), [100, null, 102]);
+  assert.deepEqual(Array.from(timed, instrumentHorizontalAxis(timed).coordinate), [0, 0.5]);
   const untimed = new TextEncoder().encode('{"value":1}\n{"value":2}');
   const fallback = instrumentHorizontalAxis(parseInstrumentBytes(untimed.buffer, 'data.jsonl').readings);
-  assert.equal(fallback.field, 'index');
   assert.equal(fallback.missing, 2);
+});
+
+test('ImportedSignal renders the selected scale in both coordinates and accessible labels', () => {
+  const ts = require('typescript');
+  const source = require('node:fs').readFileSync(require.resolve('../components/virtual-lab/ScientificCockpit.tsx'), 'utf8');
+  const file = ts.createSourceFile('ScientificCockpit.tsx', source, ts.ScriptTarget.Latest, true);
+  const plot = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ImportedSignal');
+  const js = ts.transpileModule(plot.getText(file), {
+    compilerOptions: {jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022},
+  }).outputText;
+  const chart = require('node:vm').runInNewContext(js + '\nImportedSignal', {
+    React: require('react'), ...require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts'),
+  });
+  const render = require('react-dom/server').renderToStaticMarkup;
+  for (const [times, label, middle, caption] of [
+    [[100, '', 102], 'sample index 0 to 2', 395, '1 of 3 timestamps missing'],
+    [['', '', ''], 'sample index 0 to 2', 395, 'No timestamps supplied'],
+    [[0, 1, 4], 'time 0 to 4', 222.5, null],
+  ]) {
+    const entries = importCsv('time,value\n' + times.map((t, i) => t + ',' + i).join('\n')).readings;
+    const html = render(chart({entries}));
+    assert.ok(html.match(/aria-label="([^"]+)"/)[1].includes(label));
+    const x = html.match(/points="([^"]+)"/)[1].split(' ').map(pair => Number(pair.split(',')[0]));
+    assert.deepEqual(x, [50, middle, 740]);
+    if (caption) assert.ok(html.includes(caption));
+    else assert.ok(!html.includes('sample order'));
+  }
 });
