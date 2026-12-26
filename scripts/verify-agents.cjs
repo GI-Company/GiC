@@ -7,7 +7,7 @@ function harness(){
   const file=path.join(root,name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file);
   const exports={};cache.set(file,exports);
   const source=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:h.load,process:{env:{SUPABASE_SECRET_KEY:'test-secret',GEMINI_API_KEY:'test-key'}},URL,AbortSignal,TextEncoder,crypto:webcrypto,fetch:(...args)=>h.fetch(...args)}, {filename:file});return exports;
+  vm.runInNewContext(source,{exports,require:h.load,process:{env:{SUPABASE_SECRET_KEY:'test-secret',GEMINI_API_KEY:'test-key'}},URL,AbortSignal,TextEncoder,TextDecoder,crypto:webcrypto,fetch:(...args)=>h.fetch(...args)}, {filename:file});return exports;
  };return h;
 }
 const reply=message=>({ok:true,json:async()=>({choices:[{message}]})});
@@ -341,4 +341,26 @@ test('Distinct instrument labels with long shared prefixes remain separate',()=>
  assert.equal(instrumentSeries(data.readings).length,3);
  assert.equal(data.channels[1],channel+'B');
  assert.equal(data.units[1],unit+'B');
+});
+
+test('ledger imports distinguish encoding, JSON syntax and changed content without echoing input', async () => {
+  const ledger = harness().load('lib/virtual-lab-ledger');
+  const bundle = await ledger.createEvidenceLedger([{note:'sensor µ'}]);
+  const json = JSON.stringify(bundle);
+  for (const prefix of ['', '\uFEFF']) {
+    const checked = await ledger.checkLedgerFile(new Blob([prefix, json]));
+    assert.equal(checked.result.valid, true);
+    assert.equal(checked.bundle.root, bundle.root);
+  }
+  await assert.rejects(ledger.checkLedgerFile(new Blob([Buffer.from(json, 'latin1')])), /UTF-8/);
+  await assert.rejects(ledger.checkLedgerFile(new Blob(['private-lab-note'])), error => {
+    assert.match(error.message, /JSON/);
+    assert.doesNotMatch(error.message, /private-lab-note/);
+    return true;
+  });
+  const changed = await ledger.checkLedgerFile(new Blob([json.replace('sensor', 'probe')]));
+  assert.equal(changed.result.code, 'HASH_MISMATCH');
+  assert.equal(changed.bundle, null);
+  const tooLarge = {size:2000001, arrayBuffer:() => assert.fail('oversized file read')};
+  await assert.rejects(ledger.checkLedgerFile(tooLarge), /2 MB/);
 });
