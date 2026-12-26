@@ -1,7 +1,7 @@
 // Gradio's /call API sends cumulative outputs as server-sent events.
 export async function* gradioEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   const limit = 100_000;
   let pending = '';
   let dataLength = 0;
@@ -12,7 +12,14 @@ export async function* gradioEvents(body: ReadableStream<Uint8Array>) {
       const chunk = await reader.read();
       // A single read can contain many complete events. Bound individual
       // lines and the joined data payload independently of transport framing.
-      const text = decoder.decode(chunk.value, { stream: !chunk.done });
+      let text: string;
+      try {
+        text = decoder.decode(chunk.value, { stream: !chunk.done });
+      } catch (error) {
+        // Never log provider payloads or decoder exceptions.
+        console.warn('[intent-mini] Invalid UTF-8 in Hugging Face inference stream.');
+        throw error;
+      }
       let start = 0;
       let end: number;
       while ((end = text.indexOf('\n', start)) !== -1) {
