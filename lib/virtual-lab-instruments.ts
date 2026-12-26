@@ -36,7 +36,7 @@ function* csvRecords(text: string): Generator<string[] | null> {
   } else if (closed) {
    if (c.trim()) invalid = true;
   } else if (c === '"') {
-   if (field.trim()) { invalid = true; field = ''; }
+   if (field.trim()) { invalid = true; closed = true; }
    else quoted = true;
   } else field += c;
  }

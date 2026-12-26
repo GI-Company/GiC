@@ -55,3 +55,9 @@ test('the import limit counts complete records including rejected rows', () => {
   assert.throws(() => importCsv(csv + '3,ok'), /12,000/);
   assert.throws(() => importCsv('value,"comment\n1,ok'), /header/);
 });
+
+test('a stray quote cannot reopen the same invalid field and swallow the next reading', () => {
+  const data = importCsv('value,comment\n1,ok\n3,foo""\n2,ok\n4,bar" " "x\n5,ok');
+  assert.deepEqual(Array.from(data.readings, r => r.value), [1, 2, 5]);
+  assert.equal(data.rejected, 2);
+});
