@@ -429,17 +429,53 @@ test('a restored workspace refreshes expired credentials immediately and respect
   }
 });
 
-test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
-  // Execute the actual submit handler with local component state and a synthetic response.
+function intentHandler(name) {
   const source = fs.readFileSync(path.join(root, 'components/intent/IntentClient.tsx'), 'utf8');
   const file = ts.createSourceFile('IntentClient.tsx', source, ts.ScriptTarget.Latest, true);
-  function findSend(node) {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'send') return node;
-    return ts.forEachChild(node, findSend);
+  function find(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) return node;
+    return ts.forEachChild(node, find);
   }
-  const handler = ts.transpileModule(findSend(file).getText(file), {
+  return ts.transpileModule(find(file).getText(file), {
     compilerOptions: {target: ts.ScriptTarget.ES2022},
   }).outputText;
+}
+
+test('New session waits for an in-flight INTENT reply before clearing the transcript', async () => {
+  const ignore = () => {};
+  let finish;
+  const reply = new Promise(resolve => { finish = resolve; });
+  const state = {
+    message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
+    imageAttachment:null, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
+    workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
+    fetch:() => reply, intentSender:{reset:ignore, post:async () => {
+      const response = await reply;
+      return {response, data:await response.json()};
+    }},
+    crypto, trackConversion:ignore, setMessage:ignore, setImageAttachment:ignore,
+    setBusy:value => { state.busy = value; },
+    setSessionId:value => { state.sessionId = value; },
+    setTurns:update => { state.turns = typeof update === 'function' ? update(state.turns) : update; },
+    setError:ignore, setFeedbackDraft:ignore, setFeedbackError:ignore,
+    setActiveConversationId:ignore, textareaRef:{current:null},
+  };
+  const {send, newChat} = vm.runInNewContext(
+    intentHandler('send') + intentHandler('newChat') + '\n({send, newChat})', state);
+  const pending = send({preventDefault:ignore});
+  assert.equal(state.busy, true);
+  newChat();
+  finish(Response.json({answer:'Delivered', session_id:'original'}));
+  await pending;
+  assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Hello', 'Delivered']);
+  assert.equal(state.busy, false);
+  newChat();
+  assert.equal(state.turns.length, 0);
+  assert.equal(state.sessionId, null);
+});
+
+test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
+  const handler = intentHandler('send');
   const denied = () => { throw new Error('Storage denied'); };
   const notice = harness({get: denied, set: denied}).load('lib/intent-upgrade-notice');
   for (const count of [1, 5, 6]) {

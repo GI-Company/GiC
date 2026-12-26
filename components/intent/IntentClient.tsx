@@ -721,6 +721,7 @@ export default function IntentClient({
   async function manageBilling(){if(!accessToken||billingBusy)return;setBillingBusy(true);try{const r=await fetch('/api/billing/portal',{method:'POST',headers:{Authorization:`Bearer ${accessToken}`}});const data=await r.json() as {url?:string;error?:string};if(!r.ok||!data.url)throw new Error(data.error||'Billing portal unavailable.');window.location.href=data.url;}catch(cause){setError(cause instanceof Error?cause.message:'Billing portal unavailable.');setBillingBusy(false);}}
 
   function newChat() {
+    if (busy) return;
     setFeedbackDraft(null);
     setFeedbackError(null);
     hasSentRef.current = false;
@@ -873,8 +874,9 @@ export default function IntentClient({
 
             <button
               type="button"
+              disabled={busy}
               onClick={newChat}
-              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
             >
               <RotateCcw size={16} /> New session
             </button>
@@ -1062,9 +1064,10 @@ export default function IntentClient({
             <div className="flex items-center justify-between gap-3">
               <button
                 type="button"
+                disabled={busy}
                 onClick={newChat}
                 aria-label="New session"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 <RotateCcw size={17} />
               </button>
