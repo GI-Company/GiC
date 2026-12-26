@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 
-function harness(storage = new Map()) {
+function harness(storage = new Map(), clock = Date) {
   const events = [];
   const handlers = new Map();
   const cache = new Map();
@@ -25,7 +25,7 @@ function harness(storage = new Map()) {
     const exports = {}; cache.set(file, exports);
     const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     vm.runInNewContext(source, {
-      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date, Event, AbortSignal,
+      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date: clock, Event, AbortSignal,
       localStorage: { getItem: k => storage.get(k) || null, setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
       fetch: (...args) => h.fetch(...args),
     }, { filename: file });
@@ -429,10 +429,41 @@ test('a restored workspace refreshes expired credentials immediately and respect
   }
 });
 
-test('blocked upgrade preferences cannot interrupt a counted INTENT response', () => {
+test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
+  // Execute the actual submit handler with local component state and a synthetic response.
+  const source = fs.readFileSync(path.join(root, 'components/intent/IntentClient.tsx'), 'utf8');
+  const file = ts.createSourceFile('IntentClient.tsx', source, ts.ScriptTarget.Latest, true);
+  function findSend(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'send') return node;
+    return ts.forEachChild(node, findSend);
+  }
+  const handler = ts.transpileModule(findSend(file).getText(file), {
+    compilerOptions: {target: ts.ScriptTarget.ES2022},
+  }).outputText;
   const denied = () => { throw new Error('Storage denied'); };
   const notice = harness({get: denied, set: denied}).load('lib/intent-upgrade-notice');
-  assert.equal(notice.shouldShowUpgradeNotice(), false);
+  for (const count of [1, 5, 6]) {
+    let turns = [], remaining, error;
+    const response = Response.json({answer:'Delivered', session_id:'session'}, {
+      headers: {'X-RateLimit-Remaining': String(count)},
+    });
+    const ignore = () => {};
+    const send = vm.runInNewContext(handler + '\nsend', {
+      ...notice, message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
+      imageAttachment:null, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
+      workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
+      fetch:async () => response, intentSender:{post:async () => ({response, data:await response.json()})},
+      crypto, localStorage:{getItem:denied}, trackConversion:ignore, setMessage:ignore,
+      setBusy:ignore, setImageAttachment:ignore, setSessionId:ignore, setUpgradeNotice:ignore,
+      setTurns:update => { turns = update(turns); }, setError:value => { error = value; },
+      setQuotaRemaining:value => { remaining = value; },
+    });
+    await send({preventDefault:ignore});
+    assert.equal(error, '');
+    assert.equal(remaining, count);
+    assert.equal(turns.at(-1)?.role, 'assistant');
+    assert.equal(turns.at(-1)?.text, 'Delivered');
+  }
   assert.doesNotThrow(() => notice.rememberUpgradeDismissal());
 });
 
@@ -443,9 +474,12 @@ test('upgrade dismissal survives a failed write in memory and expires after thre
   assert.equal(full.shouldShowUpgradeNotice(), false);
 
   const storage = new Map();
-  const reload = () => harness(storage).load('lib/intent-upgrade-notice');
+  let now = Date.UTC(2026, 11, 26);
+  const reload = () => harness(storage, {now: () => now}).load('lib/intent-upgrade-notice');
   reload().rememberUpgradeDismissal();
   assert.equal(reload().shouldShowUpgradeNotice(), false);
-  storage.set('gic-upgrade-prompt-dismissed', String(Date.now() - 4 * 86400000));
+  now += 3 * 86400000 - 1;
+  assert.equal(reload().shouldShowUpgradeNotice(), false);
+  now += 2;
   assert.equal(reload().shouldShowUpgradeNotice(), true);
 });
