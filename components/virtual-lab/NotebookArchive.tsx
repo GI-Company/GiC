@@ -134,10 +134,14 @@ export default function NotebookArchive({token,entries,instrument,fileHash}:Prop
     void perform(async store=>{
       const data=await encodeSnapshot(project,title,entries,include && attachable && instrument
         ? {sourceHash:fileHash, readings:instrument.readings, rejected:instrument.rejected} : undefined);
-      const saved=await store.save(data,availableSlot(rows ?? []));
+      const {snapshot: saved, existingHistory} = await store.save(data, availableSlot(rows ?? []));
       return ()=>{
-        setRows([saved,...(rows ?? [])]); setTitle(''); setInclude(false); setFilter(saved.project);
-        setA(null); setB(null); setStatus('Saved “'+saved.title+'” with '+entries.length+' entries.');
+        setRows(existingHistory ?? [saved, ...(rows ?? [])]);
+        setTitle(''); setInclude(false); setFilter(saved.project);
+        setA(null); setB(null);
+        setStatus(existingHistory
+          ? 'An identical copy of “' + saved.title + '” is already in this project.'
+          : 'Saved “' + saved.title + '” with ' + entries.length + ' entries.');
       };
     });
   }

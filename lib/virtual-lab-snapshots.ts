@@ -91,6 +91,8 @@ export function differences(a: unknown, b: unknown) {
   return result;
 }
 
+class SnapshotConflict extends Error {}
+
 export function snapshotStore(token: string, signal: AbortSignal) {
   const request = async (method: 'GET'|'POST'|'DELETE', id?: string, input?: object) => {
     const url = new URL('/rest/v1/virtual_lab_snapshots', SUPABASE_URL);
@@ -110,7 +112,7 @@ export function snapshotStore(token: string, signal: AbortSignal) {
         body: input ? JSON.stringify(input) : undefined,
       });
     } catch { throw new Error('Connection interrupted. Refresh history to check the outcome.'); }
-    if (response.status === 409) throw new Error('Already saved or another tab used that slot. Refresh history.');
+    if (response.status === 409) throw new SnapshotConflict('Another tab used that slot. Refresh history.');
     if (response.status === 401 || response.status === 403)
       throw new Error('Check your sign-in and subscription, then reopen Virtual Lab.');
     if (!response.ok) throw new Error('Storage unavailable. Refresh history before retrying.');
@@ -122,8 +124,20 @@ export function snapshotStore(token: string, signal: AbortSignal) {
   };
   return {
     list: async (): Promise<SnapshotMeta[]> => request('GET'),
-    save: async (data: Awaited<ReturnType<typeof encodeSnapshot>>, slot:number): Promise<SnapshotMeta> =>
-      (await request('POST',undefined,{ ...data, slot }))[0],
+    save: async (data: Awaited<ReturnType<typeof encodeSnapshot>>, slot: number): Promise<{
+      snapshot: SnapshotMeta; existingHistory?: SnapshotMeta[];
+    }> => {
+      try {
+        const [snapshot] = await request('POST', undefined, { ...data, slot });
+        return { snapshot };
+      } catch (error) {
+        if (!(error instanceof SnapshotConflict)) throw error;
+        const history: SnapshotMeta[] = await request('GET');
+        const snapshot = history.find(row => row.project === data.project && row.title === data.title && row.sha256 === data.sha256);
+        if (!snapshot) throw error;
+        return { snapshot, existingHistory: history };
+      }
+    },
     open: async (id:string) => decodeSnapshot((await request('GET',id))[0]),
     remove: async (id:string) => (await request('DELETE',id)).length === 1,
   };

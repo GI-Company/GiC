@@ -65,7 +65,7 @@ test('storage uses only scoped bearer requests and fetches payloads on demand',a
   assert.equal(calls.length,4);
 });
 test('missing, conflicting and denied saves fail without an automatic retry',async()=>{
-  for (const [status,message] of [[409,/another tab/],[401,/sign-in/],[403,/sign-in/],[503,/unavailable/],[200,/unavailable/]]){
+  for (const [status,message] of [[401,/sign-in/],[403,/sign-in/],[503,/unavailable/],[200,/unavailable/]]){
     let attempts=0;
     const {snapshotStore}=load(target,{},async()=>{attempts++;return Response.json([],{status});});
     await assert.rejects(snapshotStore('test',new AbortController().signal).save({},1),message);
@@ -76,4 +76,27 @@ test('missing, conflicting and denied saves fail without an automatic retry',asy
 test('a concurrent delete reports absence without claiming a confirmed deletion',async()=>{
   const {snapshotStore}=load(target,{},async()=>Response.json([]));
   assert.equal(await snapshotStore('test',new AbortController().signal).remove(randomUUID()),false);
+});
+
+test('an identical save reuses the existing copy without retrying the write', async () => {
+  const data = await encodeSnapshot('Project', 'Trial', events);
+  const saved = { ...data, id: randomUUID(), slot: 1, created_at: '2026-12-25T01:00:00Z' };
+  for (const matches of [true, false]) {
+    const methods = [];
+    const { snapshotStore } = load(target, {}, async (url, init) => {
+      methods.push(init.method);
+      if (init.method === 'POST') return Response.json({}, { status: 409 });
+      assert.ok(!url.searchParams.get('select').includes('body'));
+      return Response.json(matches ? [saved] : [{ ...saved, sha256: 'b'.repeat(64) }]);
+    });
+    const save = snapshotStore('test', new AbortController().signal).save(data, 2);
+    if (matches) {
+      const result = await save;
+      assert.equal(result.snapshot.id, saved.id);
+      assert.deepEqual(result.existingHistory, [saved]);
+    } else {
+      await assert.rejects(save, /another tab/i);
+    }
+    assert.deepEqual(methods, ['POST', 'GET']);
+  }
 });
