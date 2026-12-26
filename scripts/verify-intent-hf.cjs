@@ -8,7 +8,7 @@ function harness({token='hf_test_private',allowed=true,configured=true}={}) {
     const file=path.join(root,name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file);
     const exports={};cache.set(file,exports);
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
-      {exports,require:h.load,process:{env:{HF_TOKEN:token}},URL,AbortSignal,AbortController,TextEncoder,TextDecoder,ReadableStream,Response,setTimeout,clearTimeout,fetch:(...args)=>{h.calls.push(args);return h.fetch(...args);}}, {filename:file});return exports;
+      {exports,require:h.load,process:{env:{HF_TOKEN:token}},URL,AbortSignal,AbortController,TextEncoder,TextDecoder,ReadableStream,Response,setTimeout,clearTimeout,console:{warn:(...args)=>(h.warnings??=[]).push(args)},fetch:(...args)=>{h.calls.push(args);return h.fetch(...args);}}, {filename:file});return exports;
   };return h;
 }
 const {NextRequest}=require('next/server');
@@ -55,6 +55,7 @@ test('malformed upstream UTF-8 never becomes an exportable INTENT answer', async
     ]);
     const result = await h.load('app/api/intent/mini/route').POST(req());
     const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(h.warnings, [['[intent-mini] Invalid UTF-8 in Hugging Face inference stream.']]);
     assert.deepEqual(frames, [
       {status: 'queued'},
       {error: 'Hugging Face inference is temporarily unavailable. Please try again shortly.'},
