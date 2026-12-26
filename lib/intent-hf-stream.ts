@@ -1,7 +1,7 @@
 // Gradio's /call API sends cumulative outputs as server-sent events.
 export async function* gradioEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   const limit = 100_000;
   let pending = '';
   let dataLength = 0;

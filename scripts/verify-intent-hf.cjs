@@ -45,6 +45,31 @@ test('coalescing valid research updates does not truncate the final answer', asy
   }
 });
 
+test('malformed upstream UTF-8 never becomes an exportable INTENT answer', async () => {
+  for (const event of ['complete', 'generating']) {
+    const h = harness();
+    upstream(h, [
+      `event: ${event}\ndata: ["private partial `,
+      Uint8Array.of(0xe2), Uint8Array.of(0xff), '"]\n\n',
+      'event: complete\ndata: ["later answer"]\n\n',
+    ]);
+    const result = await h.load('app/api/intent/mini/route').POST(req());
+    const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(frames, [
+      {status: 'queued'},
+      {error: 'Hugging Face inference is temporarily unavailable. Please try again shortly.'},
+    ]);
+  }
+});
+
+test('valid UTF-8 encoding of a literal replacement character remains valid output', async () => {
+  const h = harness();
+  upstream(h, ['event: complete\ndata: ["literal \uFFFD"]\n\n']);
+  const result = await h.load('app/api/intent/mini/route').POST(req());
+  const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(frames.at(-1), {text: 'literal \uFFFD', done: true});
+});
+
 test('stream limits cover multiline separators and unterminated lines across reads', async () => {
   const {gradioEvents} = harness().load('lib/intent-hf-stream');
   const data = 'data: ' + 'x'.repeat(50_000) + '\n';
