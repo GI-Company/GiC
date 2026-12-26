@@ -116,3 +116,18 @@ test('ImportedSignal renders the selected scale in both coordinates and accessib
     else assert.ok(!html.includes('sample order'));
   }
 });
+
+test('large instrument plots retain interior time bounds alongside value extrema', () => {
+  const { instrumentPlotSamples } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
+  const rows = Array.from({ length: 12000 }, (_, index) => ({
+    index, time: index, value: 0, channel: 'A', unit: 'V',
+  }));
+  rows[5].time = 15000;
+  rows[6].time = -1000;
+  rows[7].value = 10;
+  rows[8].value = -10;
+  const plotted = instrumentPlotSamples(rows);
+  assert.ok(plotted.length <= 750);
+  assert.ok(plotted.every((row, i) => !i || row.index > plotted[i - 1].index));
+  for (const i of [0, 5, 6, 7, 8, rows.length - 1]) assert.ok(plotted.includes(rows[i]), 'missing row ' + i);
+});
