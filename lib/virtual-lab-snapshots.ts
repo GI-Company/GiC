@@ -1,0 +1,124 @@
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from './supabase-public';
+import { contentHash } from './virtual-lab-ledger';
+import type { Reading } from './virtual-lab-instruments';
+
+export type NotebookEntry = {
+  id: string; kind: string; state: 'SIMULATED' | 'UNKNOWN' | 'INFERRED';
+  summary: string; time: string; payload: unknown;
+};
+export type Dataset = { sourceHash: string; readings: Reading[]; rejected: number };
+export type SnapshotMeta = { id: string; title: string; project: string; created_at: string; slot: number; sha256: string };
+export type Snapshot = SnapshotMeta & { body: string; events: NotebookEntry[]; dataset?: Dataset };
+const format = 'gic-notebook-snapshot-v1';
+const columns = 'id,project,title,slot,created_at,sha256';
+const limit = 2_000_000;
+export const capacity = 40;
+const invalid = 'This snapshot has an invalid or unsupported format.';
+
+export function availableSlot(rows: SnapshotMeta[]) {
+  const used = new Set(rows.map(row => row.slot));
+  for (let i = 1; i <= capacity; i++) if (!used.has(i)) return i;
+  throw new Error('All 40 slots are full. Download a snapshot and delete it to make space.');
+}
+
+export function matchesImport(events: NotebookEntry[], hash: string) {
+  return /^[a-f0-9]{64}$/.test(hash) && events.some(e => e.kind === 'Instrument import'
+    && e.state === 'UNKNOWN' && (e.payload as { sha256?: string } | null)?.sha256 === hash);
+}
+
+function bounded(value: unknown, depth = 0): boolean {
+  return !value || typeof value !== "object" || (depth < 24 && Object.values(value).every(child => bounded(child,depth+1)));
+}
+
+function checkContents(data: { format: string; events: NotebookEntry[]; dataset?: Dataset }) {
+  if (data?.format !== format || !Array.isArray(data.events) || !data.events.length || data.events.length > 200
+    || !data.events.every(e => typeof e?.id === 'string' && typeof e.kind === 'string'
+      && typeof e.summary === 'string' && typeof e.time === 'string' && 'payload' in e && bounded(e.payload)
+      && ['SIMULATED','UNKNOWN','INFERRED'].includes(e.state))) throw new Error(invalid);
+  const d = data.dataset;
+  if (d !== undefined && (!d || !matchesImport(data.events, d.sourceHash) || !Array.isArray(d.readings)
+    || !d.readings.length || d.readings.length > 12000 || !Number.isInteger(d.rejected) || d.rejected < 0
+    || !d.readings.every((r,i) => r?.index === i && Number.isFinite(r.time) && Number.isFinite(r.value)
+      && typeof r.channel === 'string' && typeof r.unit === 'string'))) throw new Error(invalid);
+}
+
+export async function encodeSnapshot(project: string, title: string, events: NotebookEntry[], dataset?: Dataset) {
+  if (!project.trim() || !title.trim() || project.trim().length > 80 || title.trim().length > 100)
+    throw new Error('Enter a project name and a snapshot title.');
+  const data = { format, project: project.trim(), title: title.trim(), events, dataset };
+  checkContents(data);
+  const body = JSON.stringify(data);
+  if (new TextEncoder().encode(body).length > limit)
+    throw new Error('Snapshot exceeds 2 MB. Omit the readings or save a smaller notebook.');
+  return { project: data.project, title: data.title, body, sha256: await contentHash(body) };
+}
+
+export async function decodeSnapshot(row: SnapshotMeta & {body: string}): Promise<Snapshot> {
+  if (!row || typeof row.body !== 'string' || new TextEncoder().encode(row.body).length > limit
+    || await contentHash(row.body) !== row.sha256) throw new Error('Snapshot checksum mismatch. Cannot open this copy.');
+  let data;
+  try { data = JSON.parse(row.body); } catch { throw new Error(invalid); }
+  checkContents(data);
+  if (data.project !== row.project || data.title !== row.title) throw new Error(invalid);
+  return { ...row, events: data.events, dataset: data.dataset };
+}
+
+// Keep arrays as one field. Expanding large time series into individual differences
+// hides the settings that changed. Full payloads remain available in the export.
+export function differences(a: unknown, b: unknown) {
+  const result: {field:string; before:string; after:string}[] = [];
+  const display = (x: unknown) => x === undefined ? 'Absent' : Array.isArray(x)
+    ? 'Array (' + x.length + ' items)' : JSON.stringify(x);
+  const record = (x: unknown): x is Record<string,unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
+  function visit(x: unknown, y: unknown, path: string, depth: number) {
+    if (x === y || result.length >= 51) return;
+    if (record(x) && record(y) && depth < 6) {
+      for (const key of new Set([...Object.keys(x), ...Object.keys(y)])) {
+        if (result.length >= 51) break;
+        visit(Object.hasOwn(x,key) ? x[key] : undefined, Object.hasOwn(y,key) ? y[key] : undefined,
+          path ? path + '.' + key : key, depth + 1);
+      }
+    } else if (JSON.stringify(x) !== JSON.stringify(y)) {
+      result.push({field: path || 'Value', before: display(x), after: display(y)});
+    }
+  }
+  visit(a,b,'',0);
+  return result;
+}
+
+export function snapshotStore(token: string, signal: AbortSignal) {
+  const request = async (method: 'GET'|'POST'|'DELETE', id?: string, input?: object) => {
+    const url = new URL('/rest/v1/virtual_lab_snapshots', SUPABASE_URL);
+    url.searchParams.set('select', id && method === 'GET' ? columns + ',body' : columns);
+    if (id !== undefined) {
+      if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) throw new Error(invalid);
+      url.searchParams.set('id', 'eq.' + id);
+    } else if (method === 'GET') url.searchParams.set('order','created_at.desc');
+    if (method === 'DELETE' && !id) throw new Error(invalid);
+    signal.throwIfAborted();
+    let response;
+    try {
+      response = await fetch(url, {
+        method, cache: 'no-store', credentials: 'omit', redirect: 'error', signal,
+        headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: 'Bearer ' + token,
+          'Content-Type':'application/json', Prefer:'return=representation' },
+        body: input ? JSON.stringify(input) : undefined,
+      });
+    } catch { throw new Error('Connection interrupted. Refresh history to check the outcome.'); }
+    if (response.status === 409) throw new Error('Already saved or another tab used that slot. Refresh history.');
+    if (response.status === 401 || response.status === 403)
+      throw new Error('Check your sign-in and subscription, then reopen Virtual Lab.');
+    if (!response.ok) throw new Error('Storage unavailable. Refresh history before retrying.');
+    const rows = await response.json();
+    if (!Array.isArray(rows) || (id !== undefined || method === 'POST') && rows.length !== 1
+      || id !== undefined && rows[0]?.id !== id) throw new Error('Snapshot unavailable. Refresh history.');
+    return rows;
+  };
+  return {
+    list: async (): Promise<SnapshotMeta[]> => request('GET'),
+    save: async (data: Awaited<ReturnType<typeof encodeSnapshot>>, slot:number): Promise<SnapshotMeta> =>
+      (await request('POST',undefined,{ ...data, slot }))[0],
+    open: async (id:string) => decodeSnapshot((await request('GET',id))[0]),
+    remove: async (id:string) => { await request('DELETE',id); },
+  };
+}

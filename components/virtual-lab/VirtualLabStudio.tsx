@@ -41,7 +41,7 @@ const descriptions: Record<StudioSection, string> = {
   optics: 'Generate illustrative optical frames and inspect synthetic packet outputs.',
   mass: 'Calculate a precursor isotope distribution from a molecular formula.',
   instrument: 'Inspect numeric CSV or JSONL data on this device without uploading the file.',
-  notebook: 'Review simulation records, imported-file provenance and session evidence.',
+  notebook: 'Save notebook snapshots to your account, reopen past runs and compare evidence.',
   projects: 'Read projects, experiments, campaign summaries and verified reports from a qualified private host.',
   laboratory: 'Prepare a review-ready, local laboratory pilot protocol without performing experiments.',
   desktop: 'See how the browser surface relates to the native Qt research workstations.',
@@ -73,8 +73,9 @@ export default function VirtualLabStudio({
   useEffect(() => {
     // Research project names/metadata must not be included in behavioral analytics.
     // Once a private view opens, remain opted out during this lab session.
+    if (section === 'notebook') setWorkspaceAnalytics(null);
     if (section === 'projects') setWorkspaceAnalytics(false);
-  }, [section]);
+  }, [section, accessToken]);
 
   const open = useCallback((sectionId: StudioSection) => {
     setSection(sectionId);
@@ -202,7 +203,7 @@ export default function VirtualLabStudio({
                 {[
                   ['Browser calculation','Available','Free numerical parameter sweep, plus the qualified paid simulations.'],
                   ['Research navigation','Available','Shared light-mode navigation around supported browser tools.'],
-                  ['Evidence and imports','Available','Session notebook, calculated spectra and local numeric file inspection for paid users.'],
+                  ['Evidence and imports','Available','Saved notebook snapshots, calculated spectra and local numeric file inspection for paid users.'],
                   ['Hosted ResearchEngine','Private gate','Requires a separately qualified host and explicit project permissions.'],
                   ['Desktop pairing and sync','Not connected','No silent local-file transfer, shared database or desktop pairing.'],
                   ['Native instruments and signed builds','Desktop qualification','Requires supported hardware, OS acceptance and independently reviewed installers.'],
