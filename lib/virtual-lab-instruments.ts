@@ -9,32 +9,42 @@ function numeric(row:Record<string,unknown>, names:string[]):number|null {
  for(const key of names){const v=row[key];if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}
  return null;
 }
-function parseCSVLine(line:string):string[]{
- const fields:string[]=[];
- let field='', quoted=false, closed=false;
- for(let i=0;i<line.length;i++){
-  const c=line[i];
-  if(quoted){
-   if(c!=='"') field+=c;
-   else if(line[i+1]==='"'){field+='"';i++;}
-   else {quoted=false;closed=true;}
-  }else if(c===','){
+// A physical line inside a quoted field is data, even if it resembles a reading.
+// Yield null for a malformed record so its continuation cannot become a new sample.
+function* csvRecords(text: string): Generator<string[] | null> {
+ let fields: string[] = [];
+ let field = '', quoted = false, closed = false, invalid = false;
+ for (let i = 0; i <= text.length; i++) {
+  const c = text[i];
+  if (i === text.length || (!quoted && (c === '\n' || c === '\r'))) {
+   if (fields.length || field || closed || quoted || invalid) {
+    fields.push(field.trim());
+    yield quoted || invalid ? null : fields;
+   }
+   if (c === '\r' && text[i+1] === '\n') i++;
+   fields = [];
+   field = '';
+   closed = invalid = false;
+  } else if (quoted) {
+   if (c !== '"') field += c;
+   else if (text[i+1] === '"') { field += '"'; i++; }
+   else { quoted = false; closed = true; }
+  } else if (c === ',') {
    fields.push(field.trim());
-   field='';closed=false;
-  }else if(closed){
-   if(c.trim()) throw new Error('Unexpected text after a quoted CSV field.');
-  }else if(c==='"'){
-   if(field.trim()) throw new Error('Unexpected quote inside a CSV field.');
-   quoted=true;
-  }else field+=c;
+   field = '';
+   closed = false;
+  } else if (closed) {
+   if (c.trim()) invalid = true;
+  } else if (c === '"') {
+   if (field.trim()) { invalid = true; closed = true; }
+   else quoted = true;
+  } else field += c;
  }
- if(quoted)throw new Error('Unterminated quoted CSV field.');
- fields.push(field.trim());
- return fields;
 }
 
-function csvHeader(line:string){
- const header=parseCSVLine(line).map(name=>name.toLowerCase());
+function csvHeader(fields: string[] | null) {
+ if (!fields) throw new Error('Invalid quoted CSV header.');
+ const header = fields.map(name => name.toLowerCase());
  const seen=new Set<string>();
  for(const name of header){
   if(!instrumentColumns.has(name))continue;
@@ -44,8 +54,7 @@ function csvHeader(line:string){
  return header;
 }
 
-function csvRow(line:string, header:string[]){
- const cols=parseCSVLine(line);
+function csvRow(cols:string[], header:string[]){
  if(cols.length!==header.length)throw new Error('Invalid CSV column count.');
  return Object.fromEntries(header.map((key,j)=>[key,cols[j]]));
 }
@@ -78,13 +87,16 @@ export function parseInstrumentBytes(bytes: ArrayBuffer, filename: string): Inst
 export function parseInstrumentText(text:string,filename:string):InstrumentImport{
  if(!text.trim()||text.length>2000000)throw new Error('Select a nonempty data file no larger than 2 MB.');
  if(!/\.(csv|jsonl)$/i.test(filename))throw new Error('Supported formats: CSV or JSONL.');
- const csv=/\.csv$/i.test(filename),lines=text.split(/\r?\n/).filter(Boolean);
- if(lines.length>(csv?12001:12000))throw new Error('Maximum 12,000 rows per import.');
- const schema=csv?csvHeader(lines[0]):null;
+ const csv=/\.csv$/i.test(filename);
+ const records = csv ? csvRecords(text) : null;
+ const schema = records ? csvHeader(records.next().value ?? null) : [];
+ const lines = records ?? text.split(/\r?\n/).filter(Boolean);
  const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false;
- for(let i=csv?1:0;i<lines.length;i++){
+ for (const line of lines) {
+  if (readings.length + rejected >= 12000) throw new Error('Maximum 12,000 rows per import.');
+  if (line === null) { rejected++; continue; }
   try{
-   const data:unknown=schema?csvRow(lines[i],schema):JSON.parse(lines[i]);
+   const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
    const row=data as Record<string,unknown>;
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}

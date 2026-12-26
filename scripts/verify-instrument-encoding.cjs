@@ -21,3 +21,43 @@ test('valid UTF-8 retains the original parser diagnostics', () => {
   const bytes = new TextEncoder().encode('value,value\n1,2');
   assert.throws(() => parseInstrumentBytes(bytes.buffer, 'input.csv'), /Duplicate CSV column/);
 });
+
+function importCsv(text) {
+  return parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'data.csv');
+}
+
+for (const newline of ['\n', '\r\n']) {
+  test('quoted comments cannot inject samples with ' + JSON.stringify(newline), () => {
+    const csv = ['value,comment', '1,"first ""line""', '', '999,ok', 'last"', '2,ok'].join(newline);
+    const data = importCsv(csv);
+    assert.deepEqual(Array.from(data.readings, r => [r.value, r.time]), [[1, 0], [2, 1]]);
+    assert.equal(data.rejected, 0);
+  });
+}
+
+test('an unterminated field rejects one record including all remaining lines', () => {
+  const data = importCsv('value,comment\n3,ok\n1,"first\n999,ok\n');
+  assert.deepEqual(Array.from(data.readings, r => r.value), [3]);
+  assert.equal(data.rejected, 1);
+});
+
+test('multiline labels retain their line breaks and malformed records stay isolated', () => {
+  const data = importCsv('value,channel\n4,"bad\n999,ok\nend"x\n5,"A\r\nB"\n6,A');
+  assert.equal(data.rejected, 1);
+  assert.deepEqual(Array.from(data.readings, r => [r.value, r.channel]), [[5, 'A\r\nB'], [6, 'A']]);
+});
+
+test('the import limit counts complete records including rejected rows', () => {
+  const csv = 'value,comment\n1,"a\nb"\n' + '2,ok\n'.repeat(11998) + 'bad,row\n';
+  const data = importCsv(csv);
+  assert.equal(data.readings.length, 11999);
+  assert.equal(data.rejected, 1);
+  assert.throws(() => importCsv(csv + '3,ok'), /12,000/);
+  assert.throws(() => importCsv('value,"comment\n1,ok'), /header/);
+});
+
+test('a stray quote cannot reopen the same invalid field and swallow the next reading', () => {
+  const data = importCsv('value,comment\n1,ok\n3,foo""\n2,ok\n4,bar" " "x\n5,ok');
+  assert.deepEqual(Array.from(data.readings, r => r.value), [1, 2, 5]);
+  assert.equal(data.rejected, 2);
+});
