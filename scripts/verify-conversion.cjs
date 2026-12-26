@@ -441,13 +441,13 @@ function intentHandler(name) {
   }).outputText;
 }
 
-test('New session waits for an in-flight INTENT reply before clearing the transcript', async () => {
+function sessionHarness() {
   const ignore = () => {};
   let finish;
   const reply = new Promise(resolve => { finish = resolve; });
   const state = {
     message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
-    imageAttachment:null, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
+    imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
     workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
     fetch:() => reply, intentSender:{reset:ignore, post:async () => {
       const response = await reply;
@@ -460,18 +460,48 @@ test('New session waits for an in-flight INTENT reply before clearing the transc
     setError:ignore, setFeedbackDraft:ignore, setFeedbackError:ignore,
     setActiveConversationId:ignore, textareaRef:{current:null},
   };
-  const {send, newChat} = vm.runInNewContext(
-    intentHandler('send') + intentHandler('newChat') + '\n({send, newChat})', state);
-  const pending = send({preventDefault:ignore});
-  assert.equal(state.busy, true);
-  newChat();
-  finish(Response.json({answer:'Delivered', session_id:'original'}));
-  await pending;
-  assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Hello', 'Delivered']);
-  assert.equal(state.busy, false);
-  newChat();
-  assert.equal(state.turns.length, 0);
+  const handlers = vm.runInNewContext(
+    ['send', 'newChat', 'openConversation'].map(intentHandler).join('\n') +
+    '\n({send, newChat, openConversation})', state);
+  return {state, finish, submit: () => handlers.send({preventDefault:ignore}), ...handlers};
+}
+
+test('New session detaches late INTENT replies and errors without blocking a newer request', async () => {
+  for (const status of [200, 503]) {
+    const {state, submit, newChat, finish} = sessionHarness();
+    const pending = submit();
+    assert.equal(state.busy, true);
+    newChat();
+    assert.equal(state.busy, false);
+    state.message = 'Next';
+    state.fetch = () => new Promise(() => {});
+    state.intentSender.post = state.fetch;
+    state.setError = error => { state.error = error; };
+    void submit();
+    finish(Response.json({answer:'Old reply', session_id:'original'}, {status}));
+    await pending;
+    assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Next']);
+    assert.equal(state.busy, true);
+    assert.equal(state.error, '');
+    assert.equal(state.sessionId, null);
+  }
+});
+
+test('a pending history load cannot take over a new submission', async () => {
+  const {state, submit, openConversation, finish} = sessionHarness();
+  state.accountUserId = 'fixture';
+  state.setHistoryError = error => { state.historyError = error; };
+  state.loadMessages = async () => [{role:'user', content:'Old chat'}];
+  state.setModel = () => {};
+  const loading = openConversation({id:'old', inference_session_id:'old'});
+  const pending = submit();
+  await loading;
+  assert.equal(state.historyError, '');
   assert.equal(state.sessionId, null);
+  assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Hello']);
+  finish(Response.json({error:'Unavailable'}, {status:503}));
+  await pending;
+  assert.equal(state.busy, false);
 });
 
 test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
@@ -486,7 +516,7 @@ test('INTENT delivers counted responses even when upgrade preferences are blocke
     const ignore = () => {};
     const send = vm.runInNewContext(handler + '\nsend', {
       ...notice, message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
-      imageAttachment:null, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
+      imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
       workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
       fetch:async () => response, intentSender:{post:async () => ({response, data:await response.json()})},
       crypto, localStorage:{getItem:denied}, trackConversion:ignore, setMessage:ignore,
