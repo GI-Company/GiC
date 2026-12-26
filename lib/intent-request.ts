@@ -5,7 +5,8 @@ export function createIntentSender() {
   return {
     reset() { pending = null; },
     async post(body: string, accessToken?: string) {
-      const request = pending?.body === body ? pending : { body, id: crypto.randomUUID() };
+      const retry = pending?.body === body ? pending : null;
+      const request = retry ?? { body, id: crypto.randomUUID() };
       pending = request;
       const response = await fetch('/api/intent', {
         method: 'POST',
@@ -17,8 +18,11 @@ export function createIntentSender() {
         body,
       });
       const data = await response.json();
-      // Keep the original ID across session refresh after a potentially committed claim.
-      if (pending === request && response.status < 500 && response.status !== 401 && response.status !== 409) pending = null;
+      // A rejection on retry says nothing about whether the earlier attempt
+      // spent quota. Only a successful response settles an unresolved retry.
+      const initialRejection = !retry && response.status >= 400 && response.status < 500
+        && response.status !== 401 && response.status !== 409;
+      if (pending === request && (response.ok || initialRejection)) pending = null;
       return { response, data };
     },
   };

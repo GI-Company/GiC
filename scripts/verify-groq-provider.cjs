@@ -498,3 +498,46 @@ test('provider rejection after a quota claim cannot spend another turn on an ide
     assert.equal(retry.response.status, 409);
   }
 });
+
+test('an intervening rejection cannot discard a possibly committed INTENT claim', async () => {
+  for (const status of [403, 408, 429]) {
+    const receipts = new Set();
+    const {post, calls} = harness({
+      replies:[{content:'First answer'}, {content:'Unexpected replay'}],
+      claim:({p_request_id}) => {
+        const duplicate = receipts.has(p_request_id);
+        receipts.add(p_request_id);
+        return Response.json([{duplicate, allowed:!duplicate, remaining:duplicate ? null : 1, reset_at:'2030-01-01T00:00:00Z'}]);
+      },
+    });
+    let attempts = 0;
+    const sender = load('lib/intent-request.ts', {}, async (_, init) => {
+      attempts++;
+      if (attempts === 2) return Response.json({error:'Rejected before routing'}, {status});
+      const response = await post(JSON.parse(init.body), {requestId:init.headers['Idempotency-Key']});
+      if (attempts === 1) {
+        assert.equal(response.status, 200);
+        throw new Error('Lost response');
+      }
+      return response;
+    }).createIntentSender();
+    const body = JSON.stringify({message:'Hello'});
+    await assert.rejects(sender.post(body), /Lost response/);
+    assert.equal((await sender.post(body)).response.status, status);
+    assert.equal((await sender.post(body)).response.status, 409);
+    assert.equal(receipts.size, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(attempts, 3);
+  }
+});
+
+test('a successful retry releases the key for the next intentional submission', async () => {
+  const ids = [];
+  const sender = load('lib/intent-request.ts', {}, async (_, init) => {
+    ids.push(init.headers['Idempotency-Key']);
+    return Response.json({}, {status:[503, 429, 200, 200][ids.length - 1]});
+  }).createIntentSender();
+  for (let i = 0; i < 4; i++) await sender.post('same');
+  assert.equal(new Set(ids.slice(0, 3)).size, 1);
+  assert.notEqual(ids[2], ids[3]);
+});
