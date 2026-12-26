@@ -262,7 +262,7 @@ test('Instrument imports distinguish missing times from malformed times',()=>{
  for(const [file,input] of [['probe.csv',csv],['probe.jsonl',jsonl]]){
   const result=parseInstrumentText(input,file);
   assert.equal(result.rejected,2);
-  assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.index]),[[3,0,0],[4,1,1],[5,-0.25,2]]);
+  assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.index]),[[3,0,0],[4,null,1],[5,-0.25,2]]);
  }
  assert.throws(()=>parseInstrumentText('value,t\n1,NaN','probe.csv'),/finite numeric times/);
 });
@@ -275,7 +275,7 @@ test('Instrument JSONL preserves sparse aliases and rejects competing or structu
   {value:'2',channel:'A',unit:'V',metadata:{source:'probe'}}];
  const result=parseInstrumentText(rows.map(row=>JSON.stringify(row)).join('\n'),'probe.jsonl');
  assert.equal(result.rejected,6);
- assert.deepEqual(Array.from(result.readings,r=>[r.index,r.value,r.time,r.channel,r.unit]),[[0,0,0,'0','mV'],[1,2,1,'A','V']]);
+ assert.deepEqual(Array.from(result.readings,r=>[r.index,r.value,r.time,r.channel,r.unit]),[[0,0,0,'0','mV'],[1,2,null,'A','V']]);
  assert.throws(()=>parseInstrumentText('{"value":0,"signal":2}','probe.jsonl'),/one measurement/);
 });
 
@@ -291,7 +291,7 @@ test('Instrument JSONL rejects repeated reading fields before using the last val
  const valid=JSON.stringify({value:0,note:'"} , "value":99',metadata:[{value:12},{value:13}]});
  const result=parseInstrumentText([...ambiguous,valid,'{"note":1,"note":2,"value":6}'].join('\n'),'probe.jsonl');
  assert.equal(result.rejected,ambiguous.length);
- assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time]),[[0,0],[6,1]]);
+ assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time]),[[0,null],[6,null]]);
  assert.throws(()=>parseInstrumentText(ambiguous[0],'probe.jsonl'),/Duplicate JSONL/);
 });
 
