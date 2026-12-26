@@ -116,7 +116,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   try{
    const result=calculateIsotopeEnvelope(formula.trim(),charge);
    setSpectrum(result);record('Isotope envelope','SIMULATED',result.formula+' · charge +'+charge+' · '+result.peaks.length+' clusters',result);
-  }catch(error){setSpectrum(null);setMassError(error instanceof Error?error.message:'Calculation failed.');}
+  }catch(error){setMassError(error instanceof Error?error.message:'Calculation failed.');}
  }
  function clearSession(){
   // A file still being read or hashed belongs to the previous notebook.
