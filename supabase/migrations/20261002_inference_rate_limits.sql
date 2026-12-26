@@ -53,11 +53,11 @@ create index if not exists inference_rate_limits_updated_at_idx on public.infere
 
 -- Supabase helper is administrative only when present. Keep this migration
 -- portable to fresh projects where rls_auto_enable() has not been installed.
-do $
+do $quota_setup$
 begin
   if to_regprocedure('public.rls_auto_enable()') is not null then
     revoke execute on function public.rls_auto_enable() from public;
     grant execute on function public.rls_auto_enable() to service_role;
   end if;
 end
-$;
+$quota_setup$;

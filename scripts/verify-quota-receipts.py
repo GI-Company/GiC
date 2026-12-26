@@ -89,9 +89,8 @@ def check_rest(db):
 def exercise(connect, postgrest):
     with connect() as db:
         db.execute('create role anon; create role authenticated; create role service_role')
-        # Load the actual counter and grants, excluding unrelated administrative setup.
-        base = (SQL / '20261002_inference_rate_limits.sql').read_text()
-        db.execute(base.split('-- Supabase helper')[0])
+        # Exercise the complete fresh-install migration, including the optional helper guard.
+        db.execute((SQL / '20261002_inference_rate_limits.sql').read_text())
         db.execute((SQL / '20261217093000_inference_quota_receipts.sql').read_text())
         for role in ('anon', 'authenticated'):
             db.execute("select set_config('role', %s, false)", (role,))
