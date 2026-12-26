@@ -1,6 +1,7 @@
 'use client';
 
 import { sendResearchMessage, type ResearchAgentChoice } from '@/lib/research-agent-client';
+import { rememberUpgradeDismissal, shouldShowUpgradeNotice } from '@/lib/intent-upgrade-notice';
 import Image from 'next/image';
 import type { WorkspaceAction } from '@/lib/workspace-agent';
 import type { WorkbenchActivity } from '@/lib/artifact-agent';
@@ -545,7 +546,11 @@ export default function IntentClient({
 
       const remaining = response.headers.get('X-RateLimit-Remaining');
       const reset = response.headers.get('X-RateLimit-Reset');
-      if (!researchMode && remaining != null && Number.isFinite(Number(remaining))) { const n=Number(remaining); setQuotaRemaining(n); if(accessToken&&billing.tier==='free'&&n<=5){const key='gic-upgrade-prompt-dismissed';const last=Number(localStorage.getItem(key)||0);if(Date.now()-last>3*24*60*60*1000)setUpgradeNotice(true);}}
+      if (!researchMode && remaining != null && Number.isFinite(Number(remaining))) {
+        const count = Number(remaining);
+        setQuotaRemaining(count);
+        setUpgradeNotice(Boolean(accessToken) && billing.tier === 'free' && count <= 5 && shouldShowUpgradeNotice());
+      }
       if (!researchMode && reset) setQuotaResetAt(reset);
 
       const data = await response.json();
@@ -709,7 +714,10 @@ export default function IntentClient({
     setMobileMenuOpen(false);
   }
 
-  function dismissUpgrade(){localStorage.setItem('gic-upgrade-prompt-dismissed',String(Date.now()));setUpgradeNotice(false);}
+  function dismissUpgrade() {
+    setUpgradeNotice(false);
+    rememberUpgradeDismissal();
+  }
   async function manageBilling(){if(!accessToken||billingBusy)return;setBillingBusy(true);try{const r=await fetch('/api/billing/portal',{method:'POST',headers:{Authorization:`Bearer ${accessToken}`}});const data=await r.json() as {url?:string;error?:string};if(!r.ok||!data.url)throw new Error(data.error||'Billing portal unavailable.');window.location.href=data.url;}catch(cause){setError(cause instanceof Error?cause.message:'Billing portal unavailable.');setBillingBusy(false);}}
 
   function newChat() {
