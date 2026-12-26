@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { NextRequest, NextResponse } from 'next/server';
 import { user, entitlement, consumeWorkbenchQuota, WORKBENCH_LIMIT } from '@/lib/workbench-access';
 import { runArtifactAgent } from '@/lib/artifact-agent';
@@ -91,20 +92,6 @@ export async function POST(req: NextRequest) {
   const tier=await entitlement(me.id);
   if (!tier) return NextResponse.json({ error: 'Subscription access could not be verified. Try again shortly.' }, { status: 503 });
   if(tier==='free') return NextResponse.json({error:'LooseMouth Workbench requires a Paid or Enhanced account.',upgrade_required:true},{status:403});
-  const quota = await consumeWorkbenchQuota(me.id);
-  if (!quota.configured) {
-    return NextResponse.json({ error: 'Workbench access is being configured. Please try again shortly.' }, { status: 503 });
-  }
-  if (!quota.allowed) {
-    const response = NextResponse.json(
-      { error: 'Workbench generation limit reached. Please try again after the current hourly window resets.' },
-      { status: 429 },
-    );
-    response.headers.set('X-RateLimit-Limit', String(WORKBENCH_LIMIT));
-    response.headers.set('X-RateLimit-Remaining', '0');
-    if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
-    return response;
-  }
 
   let body: {
     kind?: unknown;
@@ -132,6 +119,21 @@ export async function POST(req: NextRequest) {
   const key = getGroqKey();
   if (!key) {
     return NextResponse.json({ error: 'Workbench generation is not configured.' }, { status: 503 });
+  }
+
+  const quota = await consumeWorkbenchQuota(me.id);
+  if (!quota) {
+    return NextResponse.json({ error: QUOTA_UNAVAILABLE }, { status: 503 });
+  }
+  if (!quota.allowed) {
+    const response = NextResponse.json(
+      { error: 'Workbench generation limit reached. Please try again after the current hourly window resets.' },
+      { status: 429 },
+    );
+    response.headers.set('X-RateLimit-Limit', String(WORKBENCH_LIMIT));
+    response.headers.set('X-RateLimit-Remaining', '0');
+    if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
+    return response;
   }
 
   try {

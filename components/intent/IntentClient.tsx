@@ -1,5 +1,6 @@
 'use client';
 
+import { createIntentSender } from '@/lib/intent-request';
 import { sendResearchMessage, type ResearchAgentChoice } from '@/lib/research-agent-client';
 import { rememberUpgradeDismissal, shouldShowUpgradeNotice } from '@/lib/intent-upgrade-notice';
 import Image from 'next/image';
@@ -208,6 +209,7 @@ export default function IntentClient({
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const [intentSender] = useState(createIntentSender);
   const hasSentRef = useRef(false);
   const preferencesLoadedRef = useRef(false);
   const activationTrackedRef = useRef(false);
@@ -525,24 +527,21 @@ export default function IntentClient({
 
     try {
       const maxTokens = model === 'enhanced' ? 1200 : model === 'medium' ? 900 : 600;
-      const response = researchAgent !== 'off'
+      const { response, data } = researchAgent !== 'off'
         ? await sendResearchMessage(researchAgent, accessToken!, turns, text)
-        : await fetch('/api/intent', {
-          method: 'POST',
-          headers: accessToken ? { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: text,
-            workspace_agent: workspaceAgent && billing.tier !== 'free',
-            conversation_context: turns.slice(-12).map(turn => ({ role: turn.role, text: turn.text.slice(0, 1600) })),
-            model,
-            session_id: sessionId,
-            search,
-            search_depth: search ? searchDepth : undefined,
-            max_tokens: maxTokens,
-            data_collection_enabled: billingReady && privacyReady ? effectiveDataCollectionEnabled : false,
-            image_url: attachedImage?.dataUrl,
-          }),
-        });
+            .then(async response => ({ response, data: await response.json() }))
+        : await intentSender.post(JSON.stringify({
+          message: text,
+          workspace_agent: workspaceAgent && billing.tier !== 'free',
+          conversation_context: turns.slice(-12).map(turn => ({ role: turn.role, text: turn.text.slice(0, 1600) })),
+          model,
+          session_id: sessionId,
+          search,
+          search_depth: search ? searchDepth : undefined,
+          max_tokens: maxTokens,
+          data_collection_enabled: billingReady && privacyReady ? effectiveDataCollectionEnabled : false,
+          image_url: attachedImage?.dataUrl,
+        }), accessToken);
 
       const remaining = response.headers.get('X-RateLimit-Remaining');
       const reset = response.headers.get('X-RateLimit-Reset');
@@ -553,7 +552,6 @@ export default function IntentClient({
       }
       if (!researchMode && reset) setQuotaResetAt(reset);
 
-      const data = await response.json();
       if (!response.ok) {
         if (!researchMode && response.status === 429) setQuotaRemaining(0);
         if (data.auth_required && onRequireAuth) onRequireAuth();
@@ -727,6 +725,7 @@ export default function IntentClient({
     setActiveConversationId(null);
     setTurns([]);
     setSessionId(null);
+    intentSender.reset();
     setMessage('');
     setImageAttachment(null);
     setError('');
@@ -767,6 +766,7 @@ export default function IntentClient({
         mode: conversation.model,
       })));
       hasSentRef.current = storedMessages.length > 0;
+      intentSender.reset();
       setMessage('');
       setImageAttachment(null);
       setError('');
@@ -793,6 +793,7 @@ export default function IntentClient({
         setActiveConversationId(null);
         setTurns([]);
         setSessionId(null);
+        intentSender.reset();
         setMessage('');
         setImageAttachment(null);
         setError('');

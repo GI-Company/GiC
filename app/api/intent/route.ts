@@ -1,3 +1,4 @@
+import { consumeQuota, QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -13,47 +14,31 @@ export const runtime = 'nodejs';
 const jsonHeaders = { 'Cache-Control': 'no-store' };
 type LooseMouthMode = HostedMode;
 
-async function consumeQuota(actorKey: string, limit: number, windowSeconds: number) {
-  const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!SUPABASE_URL || !secret) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: false };
-  try {
-    const response = await fetch(new URL('/rest/v1/rpc/consume_inference_quota', SUPABASE_URL), {
-      method: 'POST',
-      headers: { apikey: secret, Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_actor_key: actorKey, p_limit: limit, p_window_seconds: windowSeconds }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    const data: unknown = await response.json();
-    const row = Array.isArray(data) ? data[0] : null;
-    if (!row || typeof row !== 'object') return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    const result = row as Record<string, unknown>;
-    return { allowed: result.allowed === true, remaining: Number(result.remaining ?? 0), resetAt: typeof result.reset_at === 'string' ? result.reset_at : null, configured: true };
-  } catch {
-    return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-  }
-}
-
 function error(message: string, status: number, extra?: Record<string, unknown>) {
   return NextResponse.json({ error: message, ...extra }, { status, headers: jsonHeaders });
 }
 
-async function authenticatedUser(request: NextRequest): Promise<{ id: string; email?: string } | null> {
+type IntentSession = { id: string } | 'invalid' | 'unavailable' | null;
+
+async function intentSession(request: NextRequest): Promise<IntentSession> {
   const authorization = request.headers.get('authorization');
-  if (!authorization?.startsWith('Bearer ')) return null;
+  if (authorization === null) return null;
+  if (!/^Bearer +\S+$/i.test(authorization)) return 'invalid';
   try {
     const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: authorization },
       cache: 'no-store',
       signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) return null;
-    const user = await response.json() as { id?: string; email?: string; email_confirmed_at?: string | null };
-    if (!user.id || !user.email_confirmed_at) return null;
-    return { id: user.id, email: user.email };
+    if (response.status === 401 || response.status === 403) return 'invalid';
+    if (!response.ok) return 'unavailable';
+    const user = await response.json() as { id?: unknown; email_confirmed_at?: unknown };
+    if (typeof user?.id !== 'string' || !user.id.trim()) return 'unavailable';
+    if (user.email_confirmed_at === null) return 'invalid';
+    if (typeof user.email_confirmed_at !== 'string' || !user.email_confirmed_at) return 'unavailable';
+    return { id: user.id };
   } catch {
-    return null;
+    return 'unavailable';
   }
 }
 
@@ -134,11 +119,11 @@ function validImageUrl(value: unknown): string | null {
 }
 
 export async function GET(request: NextRequest) {
-  const user = await authenticatedUser(request);
+  const user = await intentSession(request);
   if (!getGroqKey()) return error('LooseMouth hosted inference is not configured yet.', 503);
   return NextResponse.json({
     models: ['fast', 'medium', 'enhanced'] as LooseMouthMode[],
-    authenticated: Boolean(user),
+    authenticated: user !== null && typeof user === 'object',
     anonymousLimit: 5,
     multimodal: true,
     provider: 'groq',
@@ -170,7 +155,10 @@ export async function POST(request: NextRequest) {
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (!message || message.length > 4000) return error('Message must contain 1–4000 characters.', 400);
 
-  const user = await authenticatedUser(request);
+  // A supplied session must never fall back to a different quota actor on retry.
+  const user = await intentSession(request);
+  if (user === 'invalid') return error('Your session is no longer valid. Sign in again.', 401);
+  if (user === 'unavailable') return error('We could not verify your session. Try again shortly.', 503);
   const authenticated = Boolean(user);
   const actor = authenticated
     ? `user:${createHash('sha256').update(user!.id).digest('hex')}`
@@ -182,8 +170,26 @@ export async function POST(request: NextRequest) {
   const tier = entitlement === 'no-row' ? 'free' : entitlement;
   const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
-  const quota = await consumeQuota(actor, quotaLimit, quotaWindow);
-  if (!quota.configured) return error('Inference access is being configured. Please try again shortly.', 503);
+  const requestId = request.headers.get('idempotency-key');
+  if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+    return error('Invalid request identifier.', 400);
+  }
+  // Reject unsupported requests before consuming a turn or creating a receipt.
+  const searchRequested = body.search === true || body.search === 'true';
+  const workspaceTier = body.workspace_agent === true ? tier : null;
+  if (workspaceTier === 'free') return error('Workspace agent actions require Paid or Enhanced access.', 403);
+  if (workspaceTier && (searchRequested || body.image_url)) return error('Turn off web search and remove image attachments for workspace agent mode.', 400);
+  const imageUrl = body.image_url == null ? null : validImageUrl(body.image_url);
+  if (body.image_url != null && !imageUrl) return error('Image must be a supported HTTPS URL or JPEG/PNG/WebP data URL.', 400);
+  if (searchRequested && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
+
+  // A configuration failure must leave the request ID available for retry.
+  const groqKey = getGroqKey();
+  if (!groqKey) return error('LooseMouth hosted inference is not configured yet.', 503);
+
+  const quota = await consumeQuota(actor, quotaLimit, quotaWindow, requestId ?? undefined);
+  if (!quota) return error(QUOTA_UNAVAILABLE, 503);
+  if (quota.duplicate) return error('This request already counted toward your limit. Edit the message to start a new request.', 409);
   if (!quota.allowed) {
     const response = error(
       authenticated
@@ -198,14 +204,9 @@ export async function POST(request: NextRequest) {
     return response;
   }
 
-  const groqKey = getGroqKey();
-  if (!groqKey) return error('LooseMouth hosted inference is not configured yet.', 503);
-
-  if (body.workspace_agent === true) {
-    if (tier === 'free') return error('Workspace agent actions require Paid or Enhanced access.', 403);
-    if (body.search === true || body.image_url) return error('Turn off web search and remove image attachments for workspace agent mode.', 400);
+  if (workspaceTier) {
     try {
-      const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier });
+      const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier: workspaceTier });
       const response = NextResponse.json({ session_id: typeof body.session_id === 'string' ? body.session_id : randomUUID(), answer: agent.answer, workspace_action: agent.action, activity: agent.activity, sources: [], warning: null, mode: 'fast', provider: 'groq' }, { headers: jsonHeaders });
       response.headers.set('X-RateLimit-Limit', String(quotaLimit));
       response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
@@ -216,16 +217,12 @@ export async function POST(request: NextRequest) {
 
   const requestedMode = modeFrom(body.model ?? body.mode);
   const mode: LooseMouthMode = tier === 'enhanced' ? requestedMode : requestedMode === 'enhanced' ? 'medium' : requestedMode;
-  const searchRequested = body.search === true || body.search === 'true';
   const searchEnabled = searchRequested && !isSearchOptionalGreeting(message);
   const searchDepth = body.search_depth === 'deep' ? 'deep' : 'quick';
   const dataCollectionEnabled = entitlement === 'free' || body.data_collection_enabled !== false;
-  const imageUrl = body.image_url == null ? null : validImageUrl(body.image_url);
-  if (body.image_url != null && !imageUrl) return error('Image must be a supported HTTPS URL or JPEG/PNG/WebP data URL.', 400);
 
   const mathRoute = routeMathIntent(message);
   const routedMessage = mathRoute.intent === 'math' ? buildCalculatorAgentMessage(message, mathRoute) : message;
-  if (searchRequested && imageUrl) return error('Web research and image analysis cannot be combined in the same request yet.', 400);
   const plan = planAgent({ message, mode, tier, authenticated, search: searchRequested, deep: searchDepth === 'deep', image: Boolean(imageUrl), math: mathRoute.intent === 'math', greeting: isSearchOptionalGreeting(message) });
   const history = boundedContext(body.conversation_context, message, mode === 'fast' ? 4000 : 6000);
   const modeModel = groqModelForMode(plan.mode);
@@ -390,5 +387,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return error(lastMessage, lastStatus === 429 ? 503 : lastStatus);
+  // The turn was claimed before contacting Groq. Forwarding a provider 4xx
+  // as a client error can discard the retry key and charge a second turn.
+  return error(lastMessage, lastStatus === 429 ? 503 : 502);
 }

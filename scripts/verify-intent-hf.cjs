@@ -1,9 +1,9 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),{test}=require('node:test'),ts=require('typescript');
 const root=path.resolve(__dirname,'..');
-function harness({token='hf_test_private',allowed=true,configured=true}={}) {
+function harness({token='hf_test_private',allowed=true,configured=true,onClaim}={}) {
   const cache=new Map(), h={calls:[],quota:0,fetch:async()=>{throw Error('Unexpected fetch');}};
   h.load=name=>{
-    if(name==='@/lib/workbench-access')return {consumeWorkbenchQuota:async()=>{h.quota++;return {allowed,configured};}};
+    if(name==='@/lib/workbench-access')return {consumeWorkbenchQuota:async()=>{h.quota++;onClaim?.();return configured ? {allowed} : null;}};
     if(!name.startsWith('@/')&&!name.startsWith('lib/')&&!name.startsWith('app/'))return require(name);
     const file=path.join(root,name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file);
     const exports={};cache.set(file,exports);
@@ -13,7 +13,7 @@ function harness({token='hf_test_private',allowed=true,configured=true}={}) {
 }
 const {NextRequest}=require('next/server');
 const payload={message:'Hello',checkpoint:'facts500'};
-function req(body=payload,origin='https://gic.test'){return new NextRequest('https://gic.test/api/intent/mini',{method:'POST',headers:{origin,'content-type':'application/json','x-forwarded-for':'192.0.2.1'},body:JSON.stringify(body)});}
+function req(body=payload,origin='https://gic.test',signal){return new NextRequest('https://gic.test/api/intent/mini',{method:'POST',signal,headers:{origin,'content-type':'application/json','x-forwarded-for':'192.0.2.1'},body:JSON.stringify(body)});}
 function stream(parts){const enc=new TextEncoder();return new ReadableStream({start(c){for(const p of parts)c.enqueue(typeof p==='string'?enc.encode(p):p);c.close();}});}
 function upstream(h,parts){h.fetch=async(_url,init)=>init.method==='POST'?Response.json({event_id:'abc123'}):new Response(stream(parts),{headers:{'content-type':'text/event-stream'}});}
 test('both checkpoints send private HF auth on POST and GET and stream cumulative Unicode text',async()=>{
@@ -85,4 +85,38 @@ test('truncated or malformed upstream streams surface errors instead of successf
 test('disconnect aborts the upstream fetch',async()=>{
   const h=harness();let signal;h.fetch=async(_url,init)=>{signal=init.signal;return init.method==='POST'?Response.json({event_id:'abc'}):new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('event: heartbeat\ndata: null\n\n'));},cancel(){}}));};
   const r=await h.load('app/api/intent/mini/route').POST(req());await r.body.cancel();assert.equal(signal.aborted,true);
+});
+
+test('a canceled studio request never claims a turn or starts inference',async()=>{
+  const controller=new AbortController();
+  const request=req(payload,undefined,controller.signal);
+  controller.abort();
+  const h=harness();
+  const result=await h.load('app/api/intent/mini/route').POST(request);
+  assert.equal(h.quota,0);
+  assert.equal(h.calls.length,0);
+  assert.equal(result.status,499);
+});
+
+test('disconnect during the quota check does not submit an HF job',async()=>{
+  const controller=new AbortController();
+  const h=harness({onClaim:()=>controller.abort()});
+  const result=await h.load('app/api/intent/mini/route').POST(req(payload,undefined,controller.signal));
+  assert.equal(h.quota,1);
+  assert.equal(h.calls.length,0);
+  assert.equal(result.status,499);
+});
+
+test('studio accepts JSON with parameters but rejects lookalike media types before quota',async()=>{
+  const h=harness({allowed:false});
+  const route=h.load('app/api/intent/mini/route');
+  const request=req();
+  request.headers.set('content-type','application/jsonp');
+  assert.equal((await route.POST(request)).status,415);
+  assert.equal(h.quota,0);
+  const valid=req();
+  valid.headers.set('content-type','Application/JSON; charset=utf-8');
+  assert.equal((await route.POST(valid)).status,429);
+  assert.equal(h.quota,1);
+  assert.equal(h.calls.length,0);
 });

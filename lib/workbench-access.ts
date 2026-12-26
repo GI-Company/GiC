@@ -1,3 +1,4 @@
+import { consumeQuota } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
@@ -5,45 +6,9 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
 export const WORKBENCH_LIMIT = 8;
 const WORKBENCH_WINDOW_SECONDS = 3600;
 
-export async function consumeWorkbenchQuota(userId: string) {
-  const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!secret) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: false };
-
+export function consumeWorkbenchQuota(userId: string) {
   const actorKey = `artifact:${createHash('sha256').update(userId).digest('hex')}`;
-  try {
-    const response = await fetch(new URL('/rest/v1/rpc/consume_inference_quota', SUPABASE_URL), {
-      method: 'POST',
-      headers: {
-        apikey: secret,
-        Authorization: `Bearer ${secret}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        p_actor_key: actorKey,
-        p_limit: WORKBENCH_LIMIT,
-        p_window_seconds: WORKBENCH_WINDOW_SECONDS,
-      }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5_000),
-    });
-
-    if (!response.ok) return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    const data: unknown = await response.json();
-    const row = Array.isArray(data) ? data[0] : null;
-    if (!row || typeof row !== 'object') {
-      return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-    }
-
-    const value = row as Record<string, unknown>;
-    return {
-      allowed: value.allowed === true,
-      remaining: Number(value.remaining ?? 0),
-      resetAt: typeof value.reset_at === 'string' ? value.reset_at : null,
-      configured: true,
-    };
-  } catch {
-    return { allowed: false, remaining: 0, resetAt: null as string | null, configured: true };
-  }
+  return consumeQuota(actorKey, WORKBENCH_LIMIT, WORKBENCH_WINDOW_SECONDS);
 }
 
 export async function user(req: NextRequest) {

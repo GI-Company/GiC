@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { consumeWorkbenchQuota } from '@/lib/workbench-access';
@@ -13,7 +14,9 @@ export async function POST(req: NextRequest) {
   // Next may normalize the internal URL to localhost; use the incoming Host.
   const origin = `${req.nextUrl.protocol}//${req.headers.get('host') || req.nextUrl.host}`;
   if (req.headers.get('origin') !== origin) return fail('Cross-origin request rejected.', 403);
-  if (!req.headers.get('content-type')?.startsWith('application/json')) return fail('Expected JSON.', 415);
+  if (req.signal.aborted) return fail('Request canceled.', 499);
+  const mediaType = req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') return fail('Expected JSON.', 415);
   const token = process.env.HF_TOKEN?.trim();
   if (!token) return fail('Authenticated inference is not configured. Set HF_TOKEN on the server and redeploy.', 503);
   let data: unknown[];
@@ -24,11 +27,14 @@ export async function POST(req: NextRequest) {
   } catch (cause) {
     return fail(cause instanceof SyntaxError ? 'Invalid JSON.' : cause instanceof Error ? cause.message : 'Invalid request.', 400);
   }
+  if (req.signal.aborted) return fail('Request canceled.', 499);
   // Keep the public research studio public, but protect the shared HF account quota.
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   const actor = createHash('sha256').update(ip).digest('hex');
   const quota = await consumeWorkbenchQuota(`intent-hf:${actor}`);
-  if (!quota.configured) return fail('Inference access is being configured. Try again shortly.', 503);
+  // A claim may already have committed. Do not queue a job after disconnect.
+  if (req.signal.aborted) return fail('Request canceled.', 499);
+  if (!quota) return fail(QUOTA_UNAVAILABLE, 503);
   if (!quota.allowed) return fail('Research studio limit reached (8 requests per hour). Try again after the hourly reset.', 429);
 
   const controller = new AbortController();
