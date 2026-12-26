@@ -54,6 +54,34 @@ function csvHeader(fields: string[] | null) {
  return header;
 }
 
+// JSON.parse validates the syntax but keeps only the last occurrence of a key.
+// Walk the validated source once to check top-level instrument keys only.
+function hasDuplicateReadingField(line: string) {
+ const seen = new Set<string>();
+ let depth = 0;
+ for (let i = 0; i < line.length; i++) {
+  const c = line[i];
+  if (c === '{' || c === '[') depth++;
+  else if (c === '}' || c === ']') depth--;
+  else if (c === '"') {
+   const start = i;
+   while (++i < line.length && line[i] !== '"') {
+    if (line[i] === '\\') i++;
+   }
+   if (depth !== 1) continue;
+   let next = i + 1;
+   while (next < line.length && /\s/.test(line[next])) next++;
+   if (line[next] !== ':') continue;
+   // Decode escapes so "value" and "val\u0075e" identify the same field.
+   const name: string = JSON.parse(line.slice(start, i + 1));
+   if (!instrumentColumns.has(name)) continue;
+   if (seen.has(name)) return true;
+   seen.add(name);
+  }
+ }
+ return false;
+}
+
 function csvRow(cols:string[], header:string[]){
  if(cols.length!==header.length)throw new Error('Invalid CSV column count.');
  return Object.fromEntries(header.map((key,j)=>[key,cols[j]]));
@@ -91,13 +119,14 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  const records = csv ? csvRecords(text) : null;
  const schema = records ? csvHeader(records.next().value ?? null) : [];
  const lines = records ?? text.split(/\r?\n/).filter(Boolean);
- const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false;
+ const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false, duplicateField=false;
  for (const line of lines) {
   if (readings.length + rejected >= 12000) throw new Error('Maximum 12,000 rows per import.');
   if (line === null) { rejected++; continue; }
   try{
    const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
+   if(typeof line==='string' && hasDuplicateReadingField(line)){duplicateField=true;rejected++;continue;}
    const row=data as Record<string,unknown>;
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
    const value=numeric(row,keys);
@@ -109,6 +138,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
+ if(!readings.length && duplicateField)throw new Error('Duplicate JSONL reading fields. Use each measurement, time, channel or unit field only once per row.');
  if(!readings.length && invalidTime)throw new Error('No valid readings. Use finite numeric times or leave time blank for sample order.');
  if(!readings.length && invalidFields)throw new Error('No valid readings. Use one measurement, time, channel and unit per row. Supply each as text or a finite number.');
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
