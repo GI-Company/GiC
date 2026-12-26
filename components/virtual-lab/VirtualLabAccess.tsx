@@ -36,11 +36,13 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
     }
     window.addEventListener('storage', onStorage);
     window.addEventListener('pageshow', reconcile);
+    window.addEventListener('gic-session-change', reconcile);
     window.addEventListener('focus', reconcile);
     reconcile();
     return () => {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('pageshow', reconcile);
+      window.removeEventListener('gic-session-change', reconcile);
       window.removeEventListener('focus', reconcile);
     };
   }, [token,checking]);

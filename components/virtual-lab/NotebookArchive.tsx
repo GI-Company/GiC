@@ -79,7 +79,7 @@ function Comparison({a,b}:{a:View;b:View}) {
         <th className="p-2 font-medium">{d.field}</th><td className="p-2">{d.before}</td><td className="bg-blue-50 p-2">{d.after}</td>
       </tr>)}</tbody>
     </table>
-    <p className="mt-2 text-xs text-slate-600">Up to 50 differences. Changed arrays show their lengths. Attached readings are separate from entry comparisons.</p>
+    <p className="mt-2 text-xs text-slate-600">Up to 50 differences. Arrays show lengths or the first changed index, starting at zero. Attached readings are separate from entry comparisons.</p>
   </div>;
 }
 
@@ -154,12 +154,12 @@ export default function NotebookArchive({token,entries,instrument,fileHash}:Prop
   }
   function remove(id:string) {
     void perform(async store=>{
-      await store.remove(id);
+      const deleted=await store.remove(id);
       return ()=>{
         setRows((rows??[]).filter(r=>r.id!==id)); setFilter('');
         if (a?.snapshot.id===id) {setA(null);setB(null);}
         if (b?.snapshot.id===id) setB(null);
-        setStatus('Deleted the saved snapshot. Your current session is unchanged.');
+        setStatus(deleted ? 'Deleted the saved snapshot. Your current session is unchanged.' : 'Snapshot already absent or inaccessible. Refresh history to check.');
       };
     });
   }
@@ -169,7 +169,7 @@ export default function NotebookArchive({token,entries,instrument,fileHash}:Prop
       <h4 className="flex items-center gap-2 font-semibold"><BookMarked size={19} className="text-blue-700"/> Saved research</h4>
       <button type="button" className={button} disabled={busy} onClick={refresh}><RefreshCw size={15}/>{rows?'Refresh history':'Open project history'}</button>
     </div>
-    <p className="text-sm leading-6 text-slate-700">Keep a dated copy in your GIC account. Saving sends all current notebook entries, including added notes, settings and import metadata such as filenames, to Supabase. Original files stay local. Use nonconfidential data only.</p>
+    <p className="text-sm leading-6 text-slate-700">Keep a dated copy in your GIC account. Saving sends all current notebook entries, including added notes, settings and import metadata such as filenames, to Supabase. Original files stay local. Use nonconfidential data only. To save identical entries again, choose a new title.</p>
     <p role="status" className="break-words text-sm font-medium text-blue-900">{busy?'Working…':status}</p>
     {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
     {rows && <fieldset disabled={busy} className="min-w-0 space-y-4">

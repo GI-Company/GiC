@@ -67,8 +67,8 @@ export async function decodeSnapshot(row: SnapshotMeta & {body: string}): Promis
 // hides the settings that changed. Full payloads remain available in the export.
 export function differences(a: unknown, b: unknown) {
   const result: {field:string; before:string; after:string}[] = [];
-  const display = (x: unknown) => x === undefined ? 'Absent' : Array.isArray(x)
-    ? 'Array (' + x.length + ' items)' : JSON.stringify(x);
+  const display = (x: unknown): string => x === undefined ? 'Absent' : Array.isArray(x)
+    ? 'Array (' + x.length + ' items)' : (JSON.stringify(x) ?? 'Absent');
   const record = (x: unknown): x is Record<string,unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
   function visit(x: unknown, y: unknown, path: string, depth: number) {
     if (x === y || result.length >= 51) return;
@@ -79,6 +79,11 @@ export function differences(a: unknown, b: unknown) {
           path ? path + '.' + key : key, depth + 1);
       }
     } else if (JSON.stringify(x) !== JSON.stringify(y)) {
+      if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) {
+        const i = x.findIndex((v,j) => JSON.stringify(v) !== JSON.stringify(y[j]));
+        result.push({field: path + '[' + i + '] (first change)', before: JSON.stringify(x[i]) ?? 'Absent', after: JSON.stringify(y[i]) ?? 'Absent'});
+        return;
+      }
       result.push({field: path || 'Value', before: display(x), after: display(y)});
     }
   }
@@ -110,6 +115,7 @@ export function snapshotStore(token: string, signal: AbortSignal) {
       throw new Error('Check your sign-in and subscription, then reopen Virtual Lab.');
     if (!response.ok) throw new Error('Storage unavailable. Refresh history before retrying.');
     const rows = await response.json();
+    if (method === 'DELETE' && Array.isArray(rows) && !rows.length) return rows;
     if (!Array.isArray(rows) || (id !== undefined || method === 'POST') && rows.length !== 1
       || id !== undefined && rows[0]?.id !== id) throw new Error('Snapshot unavailable. Refresh history.');
     return rows;
@@ -119,6 +125,6 @@ export function snapshotStore(token: string, signal: AbortSignal) {
     save: async (data: Awaited<ReturnType<typeof encodeSnapshot>>, slot:number): Promise<SnapshotMeta> =>
       (await request('POST',undefined,{ ...data, slot }))[0],
     open: async (id:string) => decodeSnapshot((await request('GET',id))[0]),
-    remove: async (id:string) => { await request('DELETE',id); },
+    remove: async (id:string) => (await request('DELETE',id)).length === 1,
   };
 }

@@ -33,7 +33,8 @@ test('compare nested parameters, missing values, zeroes and changed arrays',()=>
   const rows=differences({settings:{x:0,y:1},a:[0],b:null},{settings:{x:1,y:1},a:[2]});
   assert.equal(rows[0].field,'settings.x');
   assert.equal(rows[0].before,'0');
-  assert.equal(rows[1].field,'a');
+  assert.equal(rows[1].field,'a[0] (first change)');
+  assert.equal(rows[1].before,'0');assert.equal(rows[1].after,'2');
   assert.equal(rows[2].after,'Absent');
   assert.equal(rows.length,3);
   assert.equal(differences({x:0},{x:0}).length,0);
@@ -41,7 +42,7 @@ test('compare nested parameters, missing values, zeroes and changed arrays',()=>
 test('storage uses only scoped bearer requests and fetches payloads on demand',async()=>{
   const id=randomUUID(), calls=[];
   const data=await encodeSnapshot('project','trial',events);
-  const {snapshotStore}=load(target,{},async(url,init)=>{
+  const {snapshotStore}=load(target,{NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'test-publishable'},async(url,init)=>{
     calls.push([url,init]);
     return Response.json([{...data,id}]);
   });
@@ -50,13 +51,13 @@ test('storage uses only scoped bearer requests and fetches payloads on demand',a
   await api.list();await api.save(data,1);await api.open(id);await api.remove(id);
   assert.deepEqual(calls.map(c=>c[1].method),['GET','POST','GET','DELETE']);
   assert.ok(!calls[0][0].searchParams.get('select').includes('body'));
-  assert.equal(JSON.parse(calls[1][1].body).owner_id,undefined);
+  assert.deepEqual(JSON.parse(calls[1][1].body),{...data,slot:1});
   assert.ok(calls[2][0].searchParams.get('select').includes('body'));
   assert.equal(calls[3][0].searchParams.get('id'),'eq.'+id);
   for(const [url,init] of calls){
     assert.equal(url.pathname,'/rest/v1/virtual_lab_snapshots');
     assert.equal(init.cache,'no-store');assert.equal(init.headers.Authorization,'Bearer test-token');
-    assert.equal(init.credentials,'omit');
+    assert.equal(init.credentials,'omit');assert.equal(init.headers.apikey,'test-publishable');
   }
   await assert.rejects(api.remove(''),/invalid/);
   await assert.rejects(api.open('bad'),/invalid/);
@@ -70,4 +71,9 @@ test('missing, conflicting and denied saves fail without an automatic retry',asy
     await assert.rejects(snapshotStore('test',new AbortController().signal).save({},1),message);
     assert.equal(attempts,1);
   }
+});
+
+test('a concurrent delete reports absence without claiming a confirmed deletion',async()=>{
+  const {snapshotStore}=load(target,{},async()=>Response.json([]));
+  assert.equal(await snapshotStore('test',new AbortController().signal).remove(randomUUID()),false);
 });
