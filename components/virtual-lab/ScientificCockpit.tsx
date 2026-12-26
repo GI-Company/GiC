@@ -84,7 +84,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  },[onTabChange]);
  const sessionRevision=useRef(0);
  const [ledgerRevision,setLedgerRevision]=useState(0);
- const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[spectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
+ const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[lastSpectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
  const importRevision=useRef(0);
  const exportRevision=useRef(0);
  const [exportError,setExportError]=useState('');
@@ -104,6 +104,12 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   if(ledgerRevision!==sessionRevision.current)return;
   setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
   invalidateExport();
+ }
+ // Keep the previous calculation available only when its inputs match the editor.
+ const spectrum=lastSpectrum?.formula===formula.trim() && lastSpectrum.charge===charge ? lastSpectrum : null;
+ function updateFormula(value:string){
+  setFormula(value);
+  setMassError('');
  }
  function massRun(event:FormEvent){
   event.preventDefault();setMassError('');
@@ -161,14 +167,14 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   </nav>}
   <div role="tabpanel" aria-label={embedded ? tabs.find(item=>item.id===tab)?.label : undefined} id={'lab-panel-'+tab} aria-labelledby={embedded ? undefined : 'lab-tab-'+tab} className="min-w-0">
    <div hidden={tab!=='simulation'}><VirtualLabWorkbench accessToken={accessToken} onEvidence={e=>record('RK4 experiment','SIMULATED',e.protocol.parameter+' · '+e.runs+' trajectories · '+e.sha256.slice(0,12)+'…',e)}/></div>
-   <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{setFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
+   <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
    <div hidden={tab!=='rhodopsin'}><RhodopsinWorkbench key={shared?.tool==='rho'?JSON.stringify(shared.settings):'default-rho'} initialSettings={shared?.tool==='rho'?shared.settings:undefined} accessToken={accessToken} onEvidence={value=>record('RHO model','SIMULATED','Approved four-state RK4 simulation',value)}/></div>
    <div hidden={tab!=='optics'}><OpticalSandbox key={shared?.tool==='optics'?JSON.stringify(shared.settings):'default-optics'} initialSettings={shared?.tool==='optics'?shared.settings:undefined} onEvidence={value=>record('Optical sandbox','SIMULATED','Generated a synthetic optical frame',value)}/></div>
    {tab==='mass'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><FlaskConical size={20}/> Isotope-envelope calculator</h3>
     <p className="text-sm text-slate-600">Convolve actual isotope masses and approximate natural abundances. This calculates a molecular precursor envelope from a known formula; it cannot identify a compound in a sample.</p>
-    <form onSubmit={massRun} className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"><label className="text-sm font-medium">CHNO formula<input required maxLength={80} value={formula} onChange={e=>setFormula(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 p-3 font-mono"/></label><label className="text-sm font-medium">Positive charge<select value={charge} onChange={e=>setCharge(Number(e.target.value))} className="mt-1 block w-full rounded-lg border border-slate-300 p-3">{[1,2,3,4,5].map(v=><option key={v} value={v}>+{v}</option>)}</select></label><button className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white" type="submit">Calculate</button></form>
-    <div className="flex flex-wrap gap-2">{[['Retinal','C20H28O'],['Caffeine','C8H10N4O2'],['Glucose','C6H12O6']].map(([label,chemical])=><button key={chemical} type="button" onClick={()=>setFormula(chemical)} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800">{label} · {chemical}</button>)}</div>
+    <form onSubmit={massRun} className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"><label className="text-sm font-medium">CHNO formula<input required maxLength={80} value={formula} onChange={e=>updateFormula(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 p-3 font-mono"/></label><label className="text-sm font-medium">Positive charge<select value={charge} onChange={e=>{setCharge(Number(e.target.value));setMassError('');}} className="mt-1 block w-full rounded-lg border border-slate-300 p-3">{[1,2,3,4,5].map(v=><option key={v} value={v}>+{v}</option>)}</select></label><button className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white" type="submit">Calculate</button></form>
+    <div className="flex flex-wrap gap-2">{[['Retinal','C20H28O'],['Caffeine','C8H10N4O2'],['Glucose','C6H12O6']].map(([label,chemical])=><button key={chemical} type="button" onClick={()=>updateFormula(chemical)} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800">{label} · {chemical}</button>)}</div>
     {massError&&<p role="alert" className="text-sm text-red-700">{massError}</p>}
     {spectrum&&<><div className="grid gap-3 sm:grid-cols-3">{[['Monoisotopic m/z',spectrum.monoisotopic_mz.toFixed(6)],['Peak clusters',String(spectrum.peaks.length)],['Probability retained',(100*spectrum.displayed_probability).toFixed(3)+'%']].map(([label,value])=><div key={label} className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 font-mono text-lg font-semibold">{value}</p></div>)}</div><IsotopePlot spectrum={spectrum}/><div className="max-h-64 overflow-auto rounded-xl border border-slate-200"><table className="w-full text-left text-xs"><thead><tr className="bg-slate-100"><th className="p-2">Nominal shift</th><th className="p-2">m/z</th><th className="p-2">Intensity</th><th className="p-2">Probability</th></tr></thead><tbody>{spectrum.peaks.map(p=><tr key={p.nominal_shift} className="border-t border-slate-100"><td className="p-2">{p.nominal_shift}</td><td className="p-2 font-mono">{p.mz.toFixed(6)}</td><td className="p-2">{p.relative_intensity.toFixed(3)}%</td><td className="p-2">{p.probability.toExponential(3)}</td></tr>)}</tbody></table></div><button type="button" onClick={()=>download('isotope-envelope-'+spectrum.formula+'.json',JSON.stringify(spectrum,null,2))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Export spectrum</button><p className="text-xs leading-5 text-slate-600">{spectrum.limitations}</p></>}
    </section>}
