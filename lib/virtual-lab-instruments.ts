@@ -240,7 +240,18 @@ export function instrumentHorizontalAxis(rows: Reading[]) {
 export function instrumentPlotSamples(rows: Reading[]): Reading[] {
  const limit = 750;
  if (rows.length <= limit) return rows;
- const groups = (limit - 2) / 2;
+ // A timestamp reversal can put either horizontal bound inside a bucket.
+ // Reserve space only for bounds the endpoints do not already represent.
+ const { coordinate } = instrumentHorizontalAxis(rows);
+ const last = rows[rows.length - 1];
+ let left = coordinate(rows[0]) <= coordinate(last) ? rows[0] : last;
+ let right = left === last ? rows[0] : last;
+ for (const row of rows) {
+  if (coordinate(row) < coordinate(left)) left = row;
+  if (coordinate(row) > coordinate(right)) right = row;
+ }
+ const bounds = [left, right].filter(row => row !== rows[0] && row !== last);
+ const groups = Math.floor((limit - 2 - bounds.length) / 2);
  const interior = rows.length - 2;
  const samples = [rows[0]];
  let start = 1;
@@ -254,7 +265,11 @@ export function instrumentPlotSamples(rows: Reading[]): Reading[] {
   samples.push(rows[Math.min(low, high)], rows[Math.max(low, high)]);
   start = end;
  }
- samples.push(rows[rows.length - 1]);
+ samples.push(last);
+ if (bounds.length) {
+  for (const row of bounds) if (!samples.includes(row)) samples.push(row);
+  samples.sort((a, b) => a.index - b.index);
+ }
  return samples;
 }
 
