@@ -70,6 +70,18 @@ export function differences(a: unknown, b: unknown) {
   const display = (x: unknown): string => x === undefined ? 'Absent' : Array.isArray(x)
     ? 'Array (' + x.length + ' items)' : (JSON.stringify(x) ?? 'Absent');
   const record = (x: unknown): x is Record<string,unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
+  // Decoded snapshots contain bounded JSON. Object order is incidental, while
+  // array order carries meaning for readings and experiment sequences.
+  function equal(x: unknown, y: unknown): boolean {
+    if (x === y) return true;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      return x.length === y.length && x.every((value, index) => equal(value, y[index]));
+    }
+    if (!record(x) || !record(y)) return false;
+    const keys = Object.keys(x);
+    return keys.length === Object.keys(y).length
+      && keys.every(key => Object.hasOwn(y, key) && equal(x[key], y[key]));
+  }
   function visit(x: unknown, y: unknown, path: string, depth: number) {
     if (x === y || result.length >= 51) return;
     if (record(x) && record(y) && depth < 6) {
@@ -78,14 +90,16 @@ export function differences(a: unknown, b: unknown) {
         visit(Object.hasOwn(x,key) ? x[key] : undefined, Object.hasOwn(y,key) ? y[key] : undefined,
           path ? path + '.' + key : key, depth + 1);
       }
-    } else if (JSON.stringify(x) !== JSON.stringify(y)) {
-      if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) {
-        const i = x.findIndex((v,j) => JSON.stringify(v) !== JSON.stringify(y[j]));
-        result.push({field: path + '[' + i + '] (first change)', before: JSON.stringify(x[i]) ?? 'Absent', after: JSON.stringify(y[i]) ?? 'Absent'});
-        return;
-      }
-      result.push({field: path || 'Value', before: display(x), after: display(y)});
+      return;
     }
+    if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) {
+      const index = x.findIndex((value, i) => !equal(value, y[i]));
+      if (index >= 0) {
+        result.push({field: path + '[' + index + '] (first change)', before: JSON.stringify(x[index]) ?? 'Absent', after: JSON.stringify(y[index]) ?? 'Absent'});
+      }
+      return;
+    }
+    if (!equal(x, y)) result.push({field: path || 'Value', before: display(x), after: display(y)});
   }
   visit(a,b,'',0);
   return result;

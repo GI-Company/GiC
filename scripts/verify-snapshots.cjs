@@ -100,3 +100,18 @@ test('an identical save reuses the existing copy without retrying the write', as
     assert.deepEqual(methods, ['POST', 'GET']);
   }
 });
+
+test('comparison ignores JSON key order inside arrays and deep objects', () => {
+  const a = { frames: [{ gain: 1, exposure: 2 }, { gain: 3 }] };
+  const b = { frames: [{ exposure: 2, gain: 1 }, { gain: 3 }] };
+  assert.equal(differences(a, b).length, 0);
+  assert.equal(differences(a, { frames: [b.frames[0], { gain: 4 }] })[0].field, 'frames[1] (first change)');
+  assert.equal(differences(a, { frames: [...a.frames].reverse() })[0].field, 'frames[0] (first change)');
+  let nestedA = { gain: 1, exposure: 2 };
+  let nestedB = { exposure: 2, gain: 1 };
+  for (let level = 0; level < 7; level++) {
+    nestedA = { nested: nestedA };
+    nestedB = { nested: nestedB };
+  }
+  assert.equal(differences(nestedA, nestedB).length, 0);
+});
