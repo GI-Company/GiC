@@ -483,3 +483,58 @@ test('upgrade dismissal survives a failed write in memory and expires after thre
   now += 2;
   assert.equal(reload().shouldShowUpgradeNotice(), true);
 });
+
+test('refresh cannot replace a known account with missing or mismatched identity', async () => {
+  for (const user of [undefined, {}, {id:'other'}]) {
+    const { h, key, read, rotated } = expiredSession();
+    const { workspaceSession } = h.load('lib/browser-session');
+    const prior = { ...JSON.parse(h.storage.get(key)), user:{id:'original'} };
+    const saved = JSON.stringify(prior);
+    h.storage.set(key, saved);
+    let requests = 0;
+    h.fetch = async () => {
+      requests++;
+      return {ok:true, json:async () => ({...rotated, user})};
+    };
+    const results = await Promise.allSettled([workspaceSession(prior, true), read()]);
+    assert.deepEqual(results.map(r => r.status), ['rejected', 'rejected']);
+    assert.equal(requests, 1);
+    assert.equal(h.storage.get(key), saved);
+    h.fetch = async () => ({ok:true, json:async () => ({...rotated, user:prior.user})});
+    assert.equal(await read(), 'rotated');
+    assert.equal(JSON.parse(h.storage.get(key)).user.id, prior.user.id);
+  }
+});
+
+test('invalid refreshed credentials never overwrite a recoverable session', async () => {
+  for (const field of ['access_token', 'refresh_token']) {
+    for (const value of ['  ', 42, {}]) {
+      const { h, key, read, saved, rotated } = expiredSession();
+      h.fetch = async () => ({ok:true, json:async () => ({...rotated, [field]:value})});
+      await assert.rejects(read(), /could not be refreshed/);
+      assert.equal(h.storage.get(key), saved);
+    }
+  }
+});
+
+test('invalid refresh can recover only a newer fresh rotation of the same account', async () => {
+  for (const scenario of ['same', 'expired', 'other', 'signed-out', 'unchanged']) {
+    const { h, key, rotated } = expiredSession();
+    const { browserSession } = h.load('lib/browser-session');
+    const prior = {access_token:'prior', refresh_token:'previous', user:{id:'original'}, expires_at:Date.now()/1000 + 3600};
+    const current = scenario === 'unchanged' ? prior : {
+      access_token:'winner', refresh_token:'next', user:{id:scenario === 'other' ? 'different' : 'original'},
+      expires_at:scenario === 'expired' ? 1 : prior.expires_at,
+    };
+    h.storage.set(key, JSON.stringify(prior));
+    h.fetch = async () => ({ok:true, json:async () => {
+      if (scenario === 'signed-out') h.storage.delete(key);
+      else h.storage.set(key, JSON.stringify(current));
+      return {...rotated, user:{id:'unexpected'}};
+    }});
+    const result = browserSession(prior);
+    if (scenario === 'same') assert.equal((await result).access_token, 'winner');
+    else await assert.rejects(result, /could not be refreshed/);
+    assert.equal(h.storage.get(key), scenario === 'signed-out' ? undefined : JSON.stringify(current));
+  }
+});

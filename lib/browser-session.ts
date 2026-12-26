@@ -83,7 +83,20 @@ async function rotate(snapshot: string, session: AuthSession): Promise<AuthSessi
     throw new Error('Your session could not be refreshed. Please try again.');
   }
   const next = await response.json() as AuthSession;
-  if (!next?.access_token || !next.refresh_token) throw new Error('Your session could not be refreshed.');
+  // A refresh may rotate credentials, but it must preserve a known account.
+  // Older stored sessions may lack user metadata until their first refresh.
+  if (typeof next?.access_token !== 'string' || !next.access_token.trim()
+    || typeof next.refresh_token !== 'string' || !next.refresh_token.trim()
+    || (session.user?.id !== undefined && !sameAccount(session, next))) {
+    // Without Web Locks, another tab may have completed a valid rotation
+    // during this request. Never substitute the unchanged session on failure.
+    const latest = readStored();
+    if (latest && latest.snapshot !== snapshot) {
+      const winner = alreadyRotated(session, latest.session);
+      if (winner) return winner;
+    }
+    throw new Error('Your session could not be refreshed.');
+  }
   next.expires_at = next.expires_at || Math.floor(Date.now() / 1000) + (next.expires_in || 3600);
   // Check again inside the write lock after the network and response body settle.
   return await saveBrowserSession(next, snapshot) ? next : alreadyRotated(session);
