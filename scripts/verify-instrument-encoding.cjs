@@ -61,3 +61,17 @@ test('a stray quote cannot reopen the same invalid field and swallow the next re
   assert.deepEqual(Array.from(data.readings, r => r.value), [1, 2, 5]);
   assert.equal(data.rejected, 2);
 });
+
+test('JSONL handles flat and nested records without overlooking escaped duplicate keys', () => {
+  const text = [
+    '{"value":0,"unit":"V"}',
+    '{"value":1,"val\\u0075e":99}',
+    '{"value":2,"note":"time: 01:02","metadata":{"value":12}}',
+    '{"value":3,"channel":"A:B","ch\\u0061nnel":"C"}',
+    '{"value":4,"metadata":[{"value":5}],"value":6}',
+    '{"val\\u0075e":7,"channel":"A:B"}',
+  ].join('\n');
+  const result = parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'mixed.jsonl');
+  assert.equal(result.rejected, 3);
+  assert.deepEqual(Array.from(result.readings, r => [r.value, r.time]), [[0, 0], [2, 1], [7, 2]]);
+});

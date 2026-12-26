@@ -56,7 +56,14 @@ function csvHeader(fields: string[] | null) {
 
 // JSON.parse validates the syntax but keeps only the last occurrence of a key.
 // Walk the validated source once to check top-level instrument keys only.
-function hasDuplicateReadingField(line: string) {
+function hasDuplicateReadingField(line: string, row: object) {
+ // Every key needs a colon. If the total equals the surviving key count,
+ // there cannot be overwritten keys. Nested fields or text may add colons,
+ // so any surplus still needs the full check.
+ let remaining = Object.keys(row).length;
+ for (let i = line.indexOf(':'); i !== -1 && remaining >= 0; i = line.indexOf(':', i + 1)) remaining--;
+ if (remaining === 0) return false;
+
  const seen = new Set<string>();
  let depth = 0;
  for (let i = 0; i < line.length; i++) {
@@ -65,15 +72,16 @@ function hasDuplicateReadingField(line: string) {
   else if (c === '}' || c === ']') depth--;
   else if (c === '"') {
    const start = i;
+   let escaped = false;
    while (++i < line.length && line[i] !== '"') {
-    if (line[i] === '\\') i++;
+    if (line[i] === '\\') { escaped = true; i++; }
    }
    if (depth !== 1) continue;
    let next = i + 1;
    while (next < line.length && /\s/.test(line[next])) next++;
    if (line[next] !== ':') continue;
    // Decode escapes so "value" and "val\u0075e" identify the same field.
-   const name: string = JSON.parse(line.slice(start, i + 1));
+   const name: string = escaped ? JSON.parse(line.slice(start, i + 1)) : line.slice(start + 1, i);
    if (!instrumentColumns.has(name)) continue;
    if (seen.has(name)) return true;
    seen.add(name);
@@ -126,7 +134,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
   try{
    const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
-   if(typeof line==='string' && hasDuplicateReadingField(line)){duplicateField=true;rejected++;continue;}
+   if(typeof line==='string' && hasDuplicateReadingField(line, data)){duplicateField=true;rejected++;continue;}
    const row=data as Record<string,unknown>;
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
    const value=numeric(row,keys);
