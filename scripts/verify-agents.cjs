@@ -279,6 +279,22 @@ test('Instrument JSONL preserves sparse aliases and rejects competing or structu
  assert.throws(()=>parseInstrumentText('{"value":0,"signal":2}','probe.jsonl'),/one measurement/);
 });
 
+test('Instrument JSONL rejects repeated reading fields before using the last value',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const ambiguous=[
+  '{"value":0,"value":998}',
+  '{"value":1,"t":1,"t":null}',
+  '{"value":2,"sensor":"A","sensor":"B"}',
+  '{"value":3,"units":"V","units":"mV"}',
+  '{"signal":4,"metadata":[{"signal":8}],"sign\\u0061l" : 5}',
+ ];
+ const valid=JSON.stringify({value:0,note:'"} , "value":99',metadata:[{value:12},{value:13}]});
+ const result=parseInstrumentText([...ambiguous,valid,'{"note":1,"note":2,"value":6}'].join('\n'),'probe.jsonl');
+ assert.equal(result.rejected,ambiguous.length);
+ assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time]),[[0,0],[6,1]]);
+ assert.throws(()=>parseInstrumentText(ambiguous[0],'probe.jsonl'),/Duplicate JSONL/);
+});
+
 test('Instrument row limit excludes only the CSV header',()=>{
  const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
  for(const [file,header,row] of [['probe.csv','value\n','0\n'],['probe.jsonl','','{"value":0}\n']]){
