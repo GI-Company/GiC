@@ -1,6 +1,6 @@
 'use client';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { createEvidenceLedger, verifyEvidenceLedger, type EvidenceLedger } from '@/lib/virtual-lab-ledger';
+import { checkLedgerFile, createEvidenceLedger, verifyEvidenceLedger, type EvidenceLedger } from '@/lib/virtual-lab-ledger';
 const examples = [
   { id: 'pristine', label: 'Unchanged bundle' }, { id: 'artifact', label: 'Alter artifact bytes' },
   { id: 'genesis', label: 'Alter genesis link' }, { id: 'missing', label: 'Remove an artifact' },
@@ -46,9 +46,9 @@ export default function EvidenceLedgerPanel({ entries }: { entries: unknown[] })
     if (!file) return;
     beginCheck(file.name);
     try {
-      if (file.size > 2000000) throw new Error('Select a JSON ledger no larger than 2 MB.');
-      const value = JSON.parse(await file.text()), verified = await verifyEvidenceLedger(value);
-      setResult(verified); if (verified.valid) setBundle(value);
+      const checked = await checkLedgerFile(file);
+      setResult(checked.result);
+      setBundle(checked.bundle);
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   }
