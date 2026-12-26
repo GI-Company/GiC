@@ -1,5 +1,5 @@
 
-export type Reading = { time:number; value:number; channel:string; unit:string; index:number };
+export type Reading = { time:number; hasTime:boolean; value:number; channel:string; unit:string; index:number };
 export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
 const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
@@ -143,7 +143,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    const parsedTime=numeric(row,timeKeys);
    if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;rejected++;continue;}
    const time=parsedTime??readings.length;
-   readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
+   readings.push({time,hasTime:parsedTime!==null,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
  if(!readings.length && duplicateField)throw new Error('Duplicate JSONL reading fields. Use each measurement, time, channel or unit field only once per row.');
@@ -226,6 +226,14 @@ export function instrumentStatistics(rows:Reading[]){
  // Population variance of values in [-1, 1] is at most one, modulo rounding.
  const standard_deviation = Math.sqrt(Math.min(1, variance)) * scale;
  return {count, min, max, mean, standard_deviation};
+}
+
+// Decide from the entire selected series before reducing it for display.
+// A missing time must not turn a sample index into a timestamp.
+export function instrumentHorizontalAxis(rows: Reading[]) {
+ const missing = rows.reduce((count, row) => count + (row.hasTime ? 0 : 1), 0);
+ const field = missing ? 'index' : 'time';
+ return { field, missing } as const;
 }
 
 // Reserve both endpoints and two extrema per contiguous group of samples.

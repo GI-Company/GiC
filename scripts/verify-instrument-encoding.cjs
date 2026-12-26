@@ -75,3 +75,19 @@ test('JSONL handles flat and nested records without overlooking escaped duplicat
   assert.equal(result.rejected, 3);
   assert.deepEqual(Array.from(result.readings, r => [r.value, r.time]), [[0, 0], [2, 1], [7, 2]]);
 });
+
+test('instrument plots never combine sample indices with timestamps in one series', () => {
+  const { instrumentHorizontalAxis } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
+  const data = importCsv('channel,value,time\nA,1,100\nB,7,0\nA,2,\nB,9,0.5\nA,3,102');
+  const [mixed, timed] = instrumentSeries(data.readings);
+  const axis = instrumentHorizontalAxis(mixed);
+  assert.equal(axis.field, 'index');
+  assert.equal(axis.missing, 1);
+  assert.deepEqual(Array.from(mixed, row => row[axis.field]), [0, 2, 4]);
+  assert.deepEqual(Array.from(mixed, row => row.time), [100, 2, 102]);
+  assert.equal(instrumentHorizontalAxis(timed).field, 'time');
+  const untimed = new TextEncoder().encode('{"value":1}\n{"value":2}');
+  const fallback = instrumentHorizontalAxis(parseInstrumentBytes(untimed.buffer, 'data.jsonl').readings);
+  assert.equal(fallback.field, 'index');
+  assert.equal(fallback.missing, 2);
+});
