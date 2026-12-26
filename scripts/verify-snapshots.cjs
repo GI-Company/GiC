@@ -1,0 +1,117 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID,createHash } = require('node:crypto');
+const load = require('./load-typescript.cjs');
+const target = 'lib/virtual-lab-snapshots.ts';
+const {encodeSnapshot,decodeSnapshot,availableSlot,differences}=load(target);
+const sourceHash='a'.repeat(64);
+const events=[
+  {kind:'Instrument import',id:'e1',state:'UNKNOWN',summary:'CSV',time:'2026-12-25T00:00:00Z',payload:{sha256:sourceHash}},
+  {kind:'Research note',id:'e2',state:'INFERRED',summary:'Trial',time:'2026-12-25T00:01:00Z',payload:{text:'Trial µ'}},
+];
+const data={sourceHash,rejected:1,readings:[{time:0,value:2,unit:'mV',index:0,channel:'A'}]};
+test('local readings are opt-in, bound to a recorded import, and verified on reopen',async()=>{
+  const local=await encodeSnapshot(' Project ','Trial',events);
+  assert.equal(local.project,'Project');
+  assert.equal(JSON.parse(local.body).dataset,undefined);
+  assert.equal(local.sha256,createHash('sha256').update(local.body).digest('hex'));
+  const saved=await encodeSnapshot('Project','Trial',events,data);
+  const copy=await decodeSnapshot(saved);
+  assert.equal(copy.dataset.readings[0].value,2);
+  assert.equal(copy.events[1].payload.text,'Trial µ');
+  await assert.rejects(encodeSnapshot('Project','Trial',events.slice(1),data),/invalid/);
+  await assert.rejects(decodeSnapshot({...saved,body:saved.body+' '}),/checksum/);
+  await assert.rejects(decodeSnapshot({...saved,title:'Other'}),/invalid/);
+  await assert.rejects(encodeSnapshot('Project','Trial',[],data),/invalid/);
+  await assert.rejects(encodeSnapshot('Project','Trial',[{...events[0],summary:'µ'.repeat(1000000)}]),/2 MB/);
+});
+test('slots fill gaps and never overwrite, even at capacity',()=>{
+  assert.equal(availableSlot([{slot:1},{slot:3}]),2);
+  assert.throws(()=>availableSlot(Array.from({length:40},(_,i)=>({slot:i+1}))),/full/);
+});
+test('compare nested parameters, missing values, zeroes and changed arrays',()=>{
+  const rows=differences({settings:{x:0,y:1},a:[0],b:null},{settings:{x:1,y:1},a:[2]});
+  assert.equal(rows[0].field,'settings.x');
+  assert.equal(rows[0].before,'0');
+  assert.equal(rows[1].field,'a[0] (first change)');
+  assert.equal(rows[1].before,'0');assert.equal(rows[1].after,'2');
+  assert.equal(rows[2].after,'Absent');
+  assert.equal(rows.length,3);
+  assert.equal(differences({x:0},{x:0}).length,0);
+});
+test('storage uses only scoped bearer requests and fetches payloads on demand',async()=>{
+  const id=randomUUID(), calls=[];
+  const data=await encodeSnapshot('project','trial',events);
+  const {snapshotStore}=load(target,{NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'test-publishable'},async(url,init)=>{
+    calls.push([url,init]);
+    return Response.json([{...data,id}]);
+  });
+  const control=new AbortController();
+  const api=snapshotStore('test-token',control.signal);
+  await api.list();await api.save(data,1);await api.open(id);await api.remove(id);
+  assert.deepEqual(calls.map(c=>c[1].method),['GET','POST','GET','DELETE']);
+  assert.ok(!calls[0][0].searchParams.get('select').includes('body'));
+  assert.deepEqual(JSON.parse(calls[1][1].body),{...data,slot:1});
+  assert.ok(calls[2][0].searchParams.get('select').includes('body'));
+  assert.equal(calls[3][0].searchParams.get('id'),'eq.'+id);
+  for(const [url,init] of calls){
+    assert.equal(url.pathname,'/rest/v1/virtual_lab_snapshots');
+    assert.equal(init.cache,'no-store');assert.equal(init.headers.Authorization,'Bearer test-token');
+    assert.equal(init.credentials,'omit');assert.equal(init.headers.apikey,'test-publishable');
+  }
+  await assert.rejects(api.remove(''),/invalid/);
+  await assert.rejects(api.open('bad'),/invalid/);
+  control.abort(); await assert.rejects(api.list());
+  assert.equal(calls.length,4);
+});
+test('missing, conflicting and denied saves fail without an automatic retry',async()=>{
+  for (const [status,message] of [[401,/sign-in/],[403,/sign-in/],[503,/unavailable/],[200,/unavailable/]]){
+    let attempts=0;
+    const {snapshotStore}=load(target,{},async()=>{attempts++;return Response.json([],{status});});
+    await assert.rejects(snapshotStore('test',new AbortController().signal).save({},1),message);
+    assert.equal(attempts,1);
+  }
+});
+
+test('a concurrent delete reports absence without claiming a confirmed deletion',async()=>{
+  const {snapshotStore}=load(target,{},async()=>Response.json([]));
+  assert.equal(await snapshotStore('test',new AbortController().signal).remove(randomUUID()),false);
+});
+
+test('an identical save reuses the existing copy without retrying the write', async () => {
+  const data = await encodeSnapshot('Project', 'Trial', events);
+  const saved = { ...data, id: randomUUID(), slot: 1, created_at: '2026-12-25T01:00:00Z' };
+  for (const matches of [true, false]) {
+    const methods = [];
+    const { snapshotStore } = load(target, {}, async (url, init) => {
+      methods.push(init.method);
+      if (init.method === 'POST') return Response.json({}, { status: 409 });
+      assert.ok(!url.searchParams.get('select').includes('body'));
+      return Response.json(matches ? [saved] : [{ ...saved, sha256: 'b'.repeat(64) }]);
+    });
+    const save = snapshotStore('test', new AbortController().signal).save(data, 2);
+    if (matches) {
+      const result = await save;
+      assert.equal(result.snapshot.id, saved.id);
+      assert.deepEqual(result.existingHistory, [saved]);
+    } else {
+      await assert.rejects(save, /another tab/i);
+    }
+    assert.deepEqual(methods, ['POST', 'GET']);
+  }
+});
+
+test('comparison ignores JSON key order inside arrays and deep objects', () => {
+  const a = { frames: [{ gain: 1, exposure: 2 }, { gain: 3 }] };
+  const b = { frames: [{ exposure: 2, gain: 1 }, { gain: 3 }] };
+  assert.equal(differences(a, b).length, 0);
+  assert.equal(differences(a, { frames: [b.frames[0], { gain: 4 }] })[0].field, 'frames[1] (first change)');
+  assert.equal(differences(a, { frames: [...a.frames].reverse() })[0].field, 'frames[0] (first change)');
+  let nestedA = { gain: 1, exposure: 2 };
+  let nestedB = { exposure: 2, gain: 1 };
+  for (let level = 0; level < 7; level++) {
+    nestedA = { nested: nestedA };
+    nestedB = { nested: nestedB };
+  }
+  assert.equal(differences(nestedA, nestedB).length, 0);
+});

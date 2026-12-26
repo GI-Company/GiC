@@ -17,6 +17,36 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
   const [error,setError] = useState('');
   const [attempt,setAttempt] = useState(0);
 
+  const [account,setAccount] = useState('');
+  const [checking,setChecking] = useState(false);
+  // Hide during rotation. Key the studio by the verified account so ordinary
+  // token refreshes preserve unsaved notes but account changes remount it.
+  useEffect(() => {
+    if (!token || checking) return;
+    function reconcile() {
+      try {
+        if (JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || 'null')?.access_token === token) return;
+      } catch { /* Storage is unavailable. Close the private view. */ }
+      setWorkspaceAnalytics(null);
+      setChecking(true);
+      setAttempt(value => value + 1);
+    }
+    function onStorage(e: StorageEvent) {
+      if (e.key === AUTH_STORAGE_KEY || e.key === null) reconcile();
+    }
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', reconcile);
+    window.addEventListener('gic-session-change', reconcile);
+    window.addEventListener('focus', reconcile);
+    reconcile();
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', reconcile);
+      window.removeEventListener('gic-session-change', reconcile);
+      window.removeEventListener('focus', reconcile);
+    };
+  }, [token,checking]);
+
   const cockpitActive = state === 'allowed';
   useEffect(() => {
     if (cockpitActive) return;
@@ -55,19 +85,24 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
           setWorkspaceAnalytics(true);return;
         }
         if (!response.ok) throw new Error('Your paid VirtualLab access could not be verified. Refresh access to retry.');
-        const data=await response.json() as {authorized?:boolean;tier?:string};
-        if (data.authorized!==true) throw new Error('The lab subscription response was not authorized.');
+        const data=await response.json() as {authorized?:boolean;tier?:string;accountId?:string};
+        if (data.authorized!==true || !data.accountId) throw new Error('The lab subscription response was not authorized.');
         // Privacy is resolved independently of tier. Browser metadata is never
         // used for server-side authorization or research project membership.
         try {
-          const stored=JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY)||'null');
-          const preferences=stored?.user?.id?await getPreferences(accessToken,stored.user.id):null;
+          const preferences=await getPreferences(accessToken,data.accountId);
           if (active) setWorkspaceAnalytics(preferences?.data_collection_enabled===true);
         } catch {
           if (active) setWorkspaceAnalytics(false);
         }
         if (active) {
-          setToken(accessToken);setTier(studioTierFromEntitlement(data.tier));
+          const stored=JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY)||'null');
+          if (stored?.access_token!==accessToken) {
+            setToken(null);setTier('free');setState('checking');
+            setAttempt(value=>value+1);
+            return;
+          }
+          setAccount(data.accountId);setToken(accessToken);setTier(studioTierFromEntitlement(data.tier));
           setError('');setState('allowed');
         }
       } catch(cause) {
@@ -79,14 +114,18 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
         }
       }
     }
-    void check();
+    void check().finally(()=>{if(active)setChecking(false);});
     return ()=>{active=false;setWorkspaceAnalytics(null);};
   },[attempt]);
 
-  if(state==='checking')return <div role="status" aria-busy="true" className="mx-auto max-w-6xl px-6 py-20 text-center text-sm text-slate-600">
+  return <>
+  {(state==='checking'||checking) && <div role="status" aria-busy="true" className="mx-auto max-w-6xl px-6 py-20 text-center text-sm text-slate-600">
     Checking your GIC session and available research tools…
-  </div>;
-  return <VirtualLabStudio tier={tier}
-    accountState={state} accessToken={token}
-    privateReaderEnabled={privateReaderEnabled} accessError={error}/>;
+  </div>}
+  {state!=='checking' && <div hidden={checking}>
+    <VirtualLabStudio key={token?account:'public'} tier={tier}
+      accountState={state} accessToken={token}
+      privateReaderEnabled={privateReaderEnabled} accessError={error}/>
+  </div>}
+  </>;
 }

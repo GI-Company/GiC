@@ -34,7 +34,7 @@ async function access(req:NextRequest) {
 export async function GET(req:NextRequest) {
   const check=await access(req);
   if (check.error) return check.error;
-  return NextResponse.json({authorized:true,tier:check.tier,provider:'gemini',ai_available:Boolean(getGeminiKey())},{headers});
+  return NextResponse.json({authorized:true,accountId:check.me.id,tier:check.tier,provider:'gemini',ai_available:Boolean(getGeminiKey())},{headers});
 }
 export async function POST(req:NextRequest) {
   if (req.headers.get('origin') && req.headers.get('origin')!==req.nextUrl.origin) return fail('Cross-origin request rejected.',403);
