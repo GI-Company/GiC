@@ -428,3 +428,24 @@ test('a restored workspace refreshes expired credentials immediately and respect
     else assert.equal(result.access_token, 'fresh');
   }
 });
+
+test('blocked upgrade preferences cannot interrupt a counted INTENT response', () => {
+  const denied = () => { throw new Error('Storage denied'); };
+  const notice = harness({get: denied, set: denied}).load('lib/intent-upgrade-notice');
+  assert.equal(notice.shouldShowUpgradeNotice(), false);
+  assert.doesNotThrow(() => notice.rememberUpgradeDismissal());
+});
+
+test('upgrade dismissal survives a failed write in memory and expires after three days on disk', () => {
+  const full = harness({get: () => null, set: () => { throw new Error('Full'); }}).load('lib/intent-upgrade-notice');
+  assert.equal(full.shouldShowUpgradeNotice(), true);
+  full.rememberUpgradeDismissal();
+  assert.equal(full.shouldShowUpgradeNotice(), false);
+
+  const storage = new Map();
+  const reload = () => harness(storage).load('lib/intent-upgrade-notice');
+  reload().rememberUpgradeDismissal();
+  assert.equal(reload().shouldShowUpgradeNotice(), false);
+  storage.set('gic-upgrade-prompt-dismissed', String(Date.now() - 4 * 86400000));
+  assert.equal(reload().shouldShowUpgradeNotice(), true);
+});
