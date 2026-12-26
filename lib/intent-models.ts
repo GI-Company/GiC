@@ -1,3 +1,10 @@
+// Shared by the entry picker, directory, developer guide and launch analytics.
+export const STANDARD_CHAT = {
+  provider: 'groq',
+  label: 'LooseMouth · Groq',
+  disclosure: 'Groq processes standard LooseMouth chat. Optional research agents use Google Gemini.',
+} as const;
+
 export type IntentCheckpoint = 'facts500' | 'sft1000';
 export type LooseMouthModel = 'standard' | 'mini' | 'sft1000';
 

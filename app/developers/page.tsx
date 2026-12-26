@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { STANDARD_CHAT } from '@/lib/intent-models';
 import MarketingShell from '@/components/landing/MarketingShell';
 import InferenceExamples from '@/components/intent/InferenceExamples';
 
@@ -13,7 +14,7 @@ export default function DevelopersPage() {
   return <MarketingShell><div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
     <p className="text-xs font-bold uppercase tracking-widest text-blue-700">Build with evidence</p>
     <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-5xl">Try it. Inspect it. Reproduce it.</h1>
-    <p className="mt-5 max-w-3xl text-base leading-8 text-slate-600">Start with a small streaming request, then inspect the implementation and its limits. GIC&apos;s experimental checkpoints, Gemini-backed LooseMouth, and local BitVision inference are separate systems.</p>
+    <p className="mt-5 max-w-3xl text-base leading-8 text-slate-600">Start with a small streaming request, then inspect the implementation and its limits. GIC&apos;s experimental checkpoints, LooseMouth chat, and local BitVision inference are separate systems.</p>
     <div className="mt-6 flex flex-wrap gap-3"><Link href="/intent/mini" className="inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-4 py-3 text-sm font-semibold text-white">Open the model playground</Link><a href="https://github.com/GI-Company/GiC" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 py-3 text-sm font-semibold">Inspect website source</a></div>
 
     <section aria-labelledby="streaming" className="mt-12 min-w-0">
@@ -27,7 +28,7 @@ export default function DevelopersPage() {
 
     <section className="mt-12" aria-labelledby="compute"><h2 id="compute" className="text-2xl font-semibold">2. Know where computation happens</h2>
       <div className="mt-5 grid gap-4 sm:grid-cols-2">{[
-        ['LooseMouth', 'Google Gemini handles hosted chat and research. Guest chat is available; saved conversations require an account.', '/intent', 'Try guest chat'],
+        ['LooseMouth', STANDARD_CHAT.disclosure + ' Guests can chat. Research agents require a Paid or Enhanced subscription.', '/intent', 'Try guest chat'],
         ['INTENT Mini', 'Vercel forwards each prompt to GIC’s custom checkpoint on Hugging Face ZeroGPU. Each generation is independent.', '/intent/mini', 'Try the research checkpoints'],
         ['BitVision Cell', 'The browser downloads ONNX Runtime and model weights, then performs inference locally via WebGPU or WASM. Local computation still requires initial network downloads; the surrounding site may use analytics.', '/virtual-lab/bitvision-cell', 'Run the browser experiment'],
         ['Virtual Lab', 'Paid / Enhanced access is checked on the server. RHO and reference runs use bounded server solvers; synthetic optics and file inspection run in the browser. Optional AI uses Gemini.', '/virtual-lab/demo', 'Open the subscription cockpit'],

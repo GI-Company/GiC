@@ -2,6 +2,7 @@
 import { useState, useTransition, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { STANDARD_CHAT } from '@/lib/intent-models';
 import { ArrowRight, Code2, FlaskConical, Cpu } from 'lucide-react';
 import { trackConversion } from '@/lib/conversion-events';
 import { ENTRY_PROMPT_KEY, saveEntryPrompt } from '@/lib/product-onboarding';
@@ -19,7 +20,7 @@ export default function LandingHero() {
     try {
       if (prompt.trim()) saveEntryPrompt(sessionStorage, model, prompt);
       else { try { sessionStorage.removeItem(ENTRY_PROMPT_KEY); } catch { /* An empty draft needs no storage. */ } }
-      trackConversion('gic_tool_opened', { tool: model === 'standard' ? 'gemini' : 'facts500', placement: 'home' });
+      trackConversion('gic_tool_opened', { tool: model === 'standard' ? STANDARD_CHAT.provider : 'facts500', placement: 'home' });
       startTransition(() => router.push(model === 'standard' ? '/intent' : '/intent/mini?checkpoint=facts500'));
     } catch { setError('Your browser could not keep the draft. Open the workspace below and paste your prompt there.'); }
   }
@@ -31,7 +32,7 @@ export default function LandingHero() {
         <div>
           <h1 className="max-w-2xl text-4xl font-semibold leading-[1.08] tracking-[-0.04em] text-slate-950 sm:text-6xl">Try the tools.<br/><span className="text-blue-700">Inspect the research.</span><br/>Build on the evidence.</h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">Chat and research with LooseMouth, test GIC&apos;s experimental language models, or run a learning-system experiment in your browser.</p>
-          <p className="mt-4 max-w-xl text-sm leading-6 text-slate-600">LooseMouth uses Google Gemini. GIC&apos;s own model checkpoints run separately on Hugging Face. Private model infrastructure is an ongoing research program.</p>
+          <p className="mt-4 max-w-xl text-sm leading-6 text-slate-600">{STANDARD_CHAT.disclosure} GIC&apos;s experimental INTENT checkpoints run on Hugging Face.</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link href="/intent?signup=1" onClick={() => trackConversion('gic_cta_clicked', { action: 'create_account', placement: 'home' })} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Create free account <ArrowRight size={16}/></Link>
             <Link href="/pricing" onClick={() => trackConversion('gic_cta_clicked', { action: 'view_plans', placement: 'home' })} className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-5 py-3 text-sm font-semibold hover:bg-slate-50">Compare plans</Link>
@@ -42,7 +43,7 @@ export default function LandingHero() {
         <div className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm sm:p-6">
           <h2 className="text-lg font-semibold">Start with a question</h2>
           <div className="mt-4 grid grid-cols-2 gap-2" role="group" aria-label="Choose a model to try">
-            {(['standard', 'facts500'] as const).map(id => <button key={id} type="button" aria-pressed={model === id} onClick={() => { setModel(id); setPrompt(''); setError(''); }} className={`min-h-14 rounded-lg border px-3 py-2 text-left text-xs font-semibold ${model === id ? 'border-blue-700 bg-white text-blue-800 ring-1 ring-blue-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`}>{id === 'standard' ? 'LooseMouth · Gemini' : 'INTENT Mini · Facts-500'}<span className="mt-1 block font-normal">{id === 'standard' ? 'General chat & research' : 'Experimental GIC checkpoint'}</span></button>)}
+            {(['standard', 'facts500'] as const).map(id => <button key={id} type="button" aria-pressed={model === id} onClick={() => { setModel(id); setPrompt(''); setError(''); }} className={`min-h-14 rounded-lg border px-3 py-2 text-left text-xs font-semibold ${model === id ? 'border-blue-700 bg-white text-blue-800 ring-1 ring-blue-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`}>{id === 'standard' ? STANDARD_CHAT.label : 'INTENT Mini · Facts-500'}<span className="mt-1 block font-normal">{id === 'standard' ? 'General chat & research' : 'Experimental GIC checkpoint'}</span></button>)}
           </div>
           <p className="mt-3 text-xs leading-5 text-slate-600">{model === 'standard' ? '5 guest messages. No account or payment card needed to try.' : 'No login required. 8 requests per hour; shared ZeroGPU quota applies. This small research model can give incorrect answers.'}</p>
           <form onSubmit={launch} className="ph-no-capture mt-4" data-ph-no-capture="true">

@@ -2,34 +2,115 @@
 export type Reading = { time:number; value:number; channel:string; unit:string; index:number };
 export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
+const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
+const columnGroups=[keys,timeKeys,['channel','sensor'],['unit','units']];
+const instrumentColumns=new Set(columnGroups.flat());
 function numeric(row:Record<string,unknown>, names:string[]):number|null {
  for(const key of names){const v=row[key];if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}
  return null;
 }
-function parseCSVLine(line:string):string[]{
- const out:string[]=[];let field='',quote=false;
- for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quote&&line[i+1]==='"'){field+='"';i++;}else quote=!quote;}else if(c===','&&!quote){out.push(field.trim());field='';}else field+=c;}
- if(quote)throw new Error('Unterminated quoted CSV field.');out.push(field.trim());return out;
+// A physical line inside a quoted field is data, even if it resembles a reading.
+// Yield null for a malformed record so its continuation cannot become a new sample.
+function* csvRecords(text: string): Generator<string[] | null> {
+ let fields: string[] = [];
+ let field = '', quoted = false, closed = false, invalid = false;
+ for (let i = 0; i <= text.length; i++) {
+  const c = text[i];
+  if (i === text.length || (!quoted && (c === '\n' || c === '\r'))) {
+   if (fields.length || field || closed || quoted || invalid) {
+    fields.push(field.trim());
+    yield quoted || invalid ? null : fields;
+   }
+   if (c === '\r' && text[i+1] === '\n') i++;
+   fields = [];
+   field = '';
+   closed = invalid = false;
+  } else if (quoted) {
+   if (c !== '"') field += c;
+   else if (text[i+1] === '"') { field += '"'; i++; }
+   else { quoted = false; closed = true; }
+  } else if (c === ',') {
+   fields.push(field.trim());
+   field = '';
+   closed = false;
+  } else if (closed) {
+   if (c.trim()) invalid = true;
+  } else if (c === '"') {
+   if (field.trim()) { invalid = true; closed = true; }
+   else quoted = true;
+  } else field += c;
+ }
 }
+
+function csvHeader(fields: string[] | null) {
+ if (!fields) throw new Error('Invalid quoted CSV header.');
+ const header = fields.map(name => name.toLowerCase());
+ const seen=new Set<string>();
+ for(const name of header){
+  if(!instrumentColumns.has(name))continue;
+  if(seen.has(name))throw new Error('Duplicate CSV column "' + name + '". Rename or remove the duplicate before importing.');
+  seen.add(name);
+ }
+ return header;
+}
+
+function csvRow(cols:string[], header:string[]){
+ if(cols.length!==header.length)throw new Error('Invalid CSV column count.');
+ return Object.fromEntries(header.map((key,j)=>[key,cols[j]]));
+}
+
+// Sparse exports can alternate between aliases. Zero is a populated field.
+function normalizeReading(row:Record<string,unknown>){
+ for(const group of columnGroups){
+  let selected:unknown;
+  for(const key of group){
+   const field=row[key];
+   if(field==null || (typeof field==='string' && !field.trim()))continue;
+   if(selected!==undefined || !(typeof field==='string' || (typeof field==='number' && Number.isFinite(field))))return false;
+   selected=field;
+  }
+  row[group[0]]=selected;
+ }
+ return true;
+}
+// Replacement characters can silently combine distinct channels or units.
+export function parseInstrumentBytes(bytes: ArrayBuffer, filename: string): InstrumentImport {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('Cannot read this file as UTF-8. Re-export the original data as UTF-8 CSV or JSONL and try again.');
+  }
+  return parseInstrumentText(text, filename);
+}
+
 export function parseInstrumentText(text:string,filename:string):InstrumentImport{
  if(!text.trim()||text.length>2000000)throw new Error('Select a nonempty data file no larger than 2 MB.');
  if(!/\.(csv|jsonl)$/i.test(filename))throw new Error('Supported formats: CSV or JSONL.');
- const csv=/\.csv$/i.test(filename),lines=text.split(/\r?\n/).filter(Boolean);
- if(lines.length>12001)throw new Error('Maximum 12,000 rows per import.');
- const header=csv?parseCSVLine(lines[0]).map(x=>x.toLowerCase()):[];
- const readings:Reading[]=[];let rejected=0;
- for(let i=csv?1:0;i<lines.length;i++){
+ const csv=/\.csv$/i.test(filename);
+ const records = csv ? csvRecords(text) : null;
+ const schema = records ? csvHeader(records.next().value ?? null) : [];
+ const lines = records ?? text.split(/\r?\n/).filter(Boolean);
+ const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false;
+ for (const line of lines) {
+  if (readings.length + rejected >= 12000) throw new Error('Maximum 12,000 rows per import.');
+  if (line === null) { rejected++; continue; }
   try{
-   let data:unknown;
-   if(csv){const cols=parseCSVLine(lines[i]);if(cols.length!==header.length){rejected++;continue;}data=Object.fromEntries(header.map((key,j)=>[key,cols[j]]));}
-   else data=JSON.parse(lines[i]);
+   const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
-   const row=data as Record<string,unknown>,value=numeric(row,keys);
+   const row=data as Record<string,unknown>;
+   if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
+   const value=numeric(row,keys);
    if(value===null){rejected++;continue;}
-   const time=numeric(row,['time','elapsed_seconds','elapsed','timestamp_seconds','t'])??readings.length;
+   // Only absent times may fall back to the accepted reading index.
+   const parsedTime=numeric(row,timeKeys);
+   if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;rejected++;continue;}
+   const time=parsedTime??readings.length;
    readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
   }catch{rejected++;}
  }
+ if(!readings.length && invalidTime)throw new Error('No valid readings. Use finite numeric times or leave time blank for sample order.');
+ if(!readings.length && invalidFields)throw new Error('No valid readings. Use one measurement, time, channel and unit per row. Supply each as text or a finite number.');
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
  return {format:csv?'CSV':'JSONL',readings,rejected,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
 }
@@ -45,12 +126,97 @@ export function instrumentSeries(rows: Reading[]) {
  return Array.from(groups.values());
 }
 
+// Neumaier summation retains small contributions when opposite readings cancel.
+function compensatedSum(values: number[]) {
+ let sum = 0, correction = 0;
+ for (const value of values) {
+  const next = sum + value;
+  correction += Math.abs(sum) >= Math.abs(value)
+   ? (sum - next) + value
+   : (value - next) + sum;
+  sum = next;
+ }
+ return sum + correction;
+}
+
+function instrumentMean(values: number[], divisor: number) {
+ if (divisor === 1) return compensatedSum(values) / values.length;
+ // Preserve bits lost when dividing subnormal readings. After cancellation
+ // restore the original units before division to avoid rounding twice.
+ let remainder = 0;
+ const scaled = values.map(value => {
+  const part = value / divisor;
+  remainder += value - part * divisor;
+  return part;
+ });
+ const total = compensatedSum(scaled);
+ if (Math.abs(total) <= Number.MAX_VALUE / divisor) {
+  return (total * divisor + remainder) / values.length;
+ }
+ // Here the total exceeds the finite range and the subnormal remainder
+ // is too small to affect the result.
+ return (total / values.length) * divisor;
+}
+
 export function instrumentStatistics(rows:Reading[]){
  if(!rows.length)throw new Error('No readings.');
  if(rows.some(r=>r.unit!==rows[0].unit || r.channel!==rows[0].channel)) {
   throw new Error('Select readings from a single channel and unit.');
  }
- let sum=0,min=Infinity,max=-Infinity;for(const r of rows){sum+=r.value;min=Math.min(min,r.value);max=Math.max(max,r.value);}
- const mean=sum/rows.length;
- return {count:rows.length,min,max,mean,standard_deviation:Math.sqrt(rows.reduce((a,r)=>a+(r.value-mean)**2,0)/rows.length)};
+ const count = rows.length;
+ const values = rows.map(row => row.value);
+ let min = Infinity, max = -Infinity;
+ for (const value of values) {
+  min = Math.min(min, value);
+  max = Math.max(max, value);
+ }
+ if (min === max) return {count, min, max, mean: min, standard_deviation: 0};
+
+ // Only scale the sum when it risks overflow. Powers of two preserve binary precision.
+ const magnitude = Math.max(Math.abs(min), Math.abs(max));
+ const divisor = magnitude > Number.MAX_VALUE / count / 2 ? 2 ** (1 + Math.ceil(Math.log2(count))) : 1;
+ const average = instrumentMean(values, divisor);
+ const mean = Math.min(max, Math.max(min, average));
+
+ // Remove any shared offset before normalizing so even adjacent readings stay distinct.
+ // With mixed signs, centering at zero avoids overflowing the range.
+ const origin = min > 0 ? min : max < 0 ? max : 0;
+ const scale = Math.max(max - origin, origin - min);
+ const normalized = values.map(v => (v - origin) / scale);
+ const center = compensatedSum(normalized) / count;
+ const variance = compensatedSum(normalized.map(v => (v - center) ** 2)) / count;
+ // Population variance of values in [-1, 1] is at most one, modulo rounding.
+ const standard_deviation = Math.sqrt(Math.min(1, variance)) * scale;
+ return {count, min, max, mean, standard_deviation};
+}
+
+// Reserve both endpoints and two extrema per contiguous group of samples.
+// Use source order even when timestamps repeat or go backwards.
+export function instrumentPlotSamples(rows: Reading[]): Reading[] {
+ const limit = 750;
+ if (rows.length <= limit) return rows;
+ const groups = (limit - 2) / 2;
+ const interior = rows.length - 2;
+ const samples = [rows[0]];
+ let start = 1;
+ for (let group = 1; group <= groups; group++) {
+  const end = 1 + Math.floor(group * interior / groups);
+  let low = start, high = start;
+  for (let i = start + 1; i < end; i++) {
+   if (rows[i].value < rows[low].value) low = i;
+   if (rows[i].value >= rows[high].value) high = i;
+  }
+  samples.push(rows[Math.min(low, high)], rows[Math.max(low, high)]);
+  start = end;
+ }
+ samples.push(rows[rows.length - 1]);
+ return samples;
+}
+
+// Map finite readings to the full axis, even below 1e-8 or across an overflowing span.
+export function instrumentAxisFraction(value: number, min: number, max: number): number {
+ if (min === max) return 0;
+ const span = max - min;
+ if (Number.isFinite(span)) return (value - min) / span;
+ return (value / 2 - min / 2) / (max / 2 - min / 2);
 }

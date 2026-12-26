@@ -7,14 +7,15 @@ from playwright.sync_api import expect, sync_playwright
 ORIGIN = 'http://127.0.0.1:3971'
 
 
-def pause_next_digest(page):
+def pause_next_digest(page, skip=0):
     # Delay delivery of a real digest so edits can arrive before completion.
-    page.evaluate("""() => {
+    page.evaluate("""skip => {
         const api = crypto.subtle;
         const original = api.digest.bind(api);
         const gate = new Promise(resolve => { window.releaseDigest = resolve; });
         window.pendingDigest = null;
         api.digest = (...args) => {
+            if (skip-- > 0) return original(...args);
             api.digest = original;
             window.pendingDigest = original(...args).then(async bytes => {
                 await gate;
@@ -22,7 +23,7 @@ def pause_next_digest(page):
             });
             return window.pendingDigest;
         };
-    }""")
+    }""", skip)
 
 
 def finish_digest(page):

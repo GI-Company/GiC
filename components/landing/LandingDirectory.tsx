@@ -1,7 +1,8 @@
 import Link from 'next/link';
+import { STANDARD_CHAT } from '@/lib/intent-models';
 import { ArrowRight } from 'lucide-react';
 const tools = [
-  { title: 'Chat, research, and reusable reports', label: 'LooseMouth · Google Gemini', access: 'Guest chat available', text: 'Start with a question. Create a free account to save conversations; Paid adds reports and Enhanced adds interactive applets.', href: '/intent', action: 'Try LooseMouth' },
+  { title: 'Chat, research, and reusable reports', label: STANDARD_CHAT.label, access: 'Guest chat available', text: 'Start with a question. Create a free account to save conversations; Paid adds reports and Enhanced adds interactive applets.', href: '/intent', action: 'Try LooseMouth' },
   { title: 'Test a model trained by GIC', label: 'INTENT RLSE-v2 · 187.3M parameters', access: 'Public research demo', text: 'Compare Facts-500 and SFT-1000 with streaming output and adjustable decoding. These experimental checkpoints are not production assistants.', href: '/intent/mini', action: 'Test the checkpoints' },
   { title: 'Inspect a learning system in motion', label: 'BitVision Cell · v0.2', access: 'Free · browser-local inference', text: 'Load an ONNX checkpoint and inspect its actions and episode trajectory. Runtime and model files download before computation runs in your browser.', href: '/virtual-lab/bitvision-cell', action: 'Run BitVision Cell' },
   { title: 'Explore a scientific workflow', label: 'Virtual Lab · research cockpit', access: 'Paid / Enhanced subscription', text: 'Approve assumption-based kinetics, inspect reference structures, generate synthetic frames, and check exported hashes. No clinical prediction or hardware measurement is implied.', href: '/virtual-lab/demo', action: 'Open the paid Virtual Lab' },

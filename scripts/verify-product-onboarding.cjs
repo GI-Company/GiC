@@ -67,3 +67,50 @@ test('fragment-free returns preserve the original lab link expiry', () => {
   share.rememberLabSettings(s, '', 500000);
   assert.equal(share.takeLabSettings(s, '', 601001), null);
 });
+
+test('LooseMouth onboarding distinguishes standard chat from research agents', async () => {
+  const offline = require('./load-typescript.cjs');
+  const { NextRequest } = require('next/server');
+  const { STANDARD_CHAT } = offline('lib/intent-models.ts');
+  const { RESEARCH_AGENTS } = offline('lib/research-agent-registry.ts');
+  const route = offline('app/api/intent/route.ts', { GROQ_API: 'offline' });
+  const response = await route.GET(new NextRequest('https://preview.example/api/intent'));
+  assert.equal(response.status, 200);
+  const { provider } = await response.json();
+  assert.equal(STANDARD_CHAT.provider, provider);
+  assert.ok(STANDARD_CHAT.label.toLowerCase().includes(provider));
+  const disclosure = STANDARD_CHAT.disclosure.toLowerCase();
+  assert.ok(disclosure.includes(provider + ' processes standard loosemouth chat'));
+  for (const agent of Object.values(RESEARCH_AGENTS)) {
+    assert.ok(disclosure.includes('research agents use google ' + agent.provider));
+  }
+});
+
+test('copied INTENT Python prints only confirmed output and fails on incomplete streams', () => {
+  const { miniRequest, inferenceExamples } = load('lib/product-onboarding');
+  const example = inferenceExamples(miniRequest('facts500', 'offline')).python;
+  const run = events => spawnSync('python3', ['-I', '-c', `
+import io, sys, urllib.request
+from unittest.mock import patch
+with patch.object(urllib.request, "urlopen", return_value=io.BytesIO(sys.stdin.buffer.read())):
+${example.split('\n').map(line => '    ' + line).join('\n')}
+`], { input: events.map(event => JSON.stringify(event)).join('\n'), encoding: 'utf8', timeout: 5000 });
+
+  const partial = { text: 'first draft', done: false };
+  const success = run([{ status: 'queued' }, partial, { text: 'revised 🧪', done: true }]);
+  assert.equal(success.status, 0, success.stderr);
+  assert.equal(success.stdout, 'revised 🧪\n');
+  for (const [events, reason] of [
+    [[], /ended before completion/],
+    [[partial], /ended before completion/],
+    [[partial, { error: 'Inference timed out' }], /Inference timed out/],
+    [[{ done: true }], /Invalid final/],
+    [[{ done: true, text: null }], /Invalid final/],
+    [[{ done: 'true', text: 'unconfirmed' }], /ended before completion/],
+  ]) {
+    const failed = run(events);
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, reason);
+    assert.equal(failed.stdout, '');
+  }
+});

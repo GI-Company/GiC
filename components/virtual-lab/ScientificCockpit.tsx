@@ -6,7 +6,7 @@ import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSetti
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
 import { calculateIsotopeEnvelope, type MassSpectrum } from '@/lib/virtual-lab-mass-spec';
-import { parseInstrumentText, instrumentStatistics, instrumentSeries, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 
 const MultiScaleWorld=dynamic(()=>import('./MultiScaleWorld'),{ssr:false,loading:()=> <div className="rounded-xl bg-slate-100 p-8 text-sm">Initializing world navigator…</div>});
 const RhodopsinWorkbench=dynamic(()=>import('./RhodopsinWorkbench'));
@@ -47,15 +47,15 @@ function ImportedSignal({entries}:{entries:Reading[]}){
  const {channel, unit}=entries[0];
  const minX=Math.min(...entries.map(x=>x.time)),maxX=Math.max(...entries.map(x=>x.time));
  const minY=Math.min(...entries.map(x=>x.value)),maxY=Math.max(...entries.map(x=>x.value));
- const pts=entries.filter((_,i)=>i%Math.max(1,Math.ceil(entries.length/750))===0);
- const points=pts.map(r=>String(50+(r.time-minX)/Math.max(1e-8,maxX-minX)*690)+','+String(229-(r.value-minY)/Math.max(1e-8,maxY-minY)*195)).join(' ');
- return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit}>
+ const pts=instrumentPlotSamples(entries);
+ const points=pts.map(r=>String(50+instrumentAxisFraction(r.time,minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
+ return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', time '+minX+' to '+maxX+', values '+minY+' to '+maxY}>
   <line x1="50" x2="740" y1="230" y2="230" stroke="#94a3b8"/><line x1="50" x2="50" y1="25" y2="230" stroke="#94a3b8"/>
-  {entries.length===1 ? <circle cx="50" cy="229" r="4" fill="#4ade80"/> :
+  {minX===maxX && minY===maxY ? <circle cx="50" cy="229" r="4" fill="#4ade80"/> :
    <polyline points={points} fill="none" stroke="#4ade80" strokeWidth="2"/>}
-  <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX.toFixed(2)}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX.toFixed(2)} time units</text>
-  <text x="43" y="30" textAnchor="end" fontSize="11" fill="#cbd5e1">{maxY.toPrecision(3)}</text>
- </svg><figcaption className="mt-2 break-all text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.</figcaption></figure>;
+  <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX} time units</text>
+  <text x="50" y="18" fontSize="12" fill="#cbd5e1">Value range {minY} to {maxY}</text>
+ </svg><figcaption className="mt-2 break-all text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.{pts.length < entries.length && <> Showing {pts.length} of {entries.length} readings, including endpoints and local minima and maxima. Statistics use all readings in this series.</>}</figcaption></figure>;
 }
 export default function ScientificCockpit({accessToken, activeTab, embedded=false, onTabChange}:{
  accessToken:string; activeTab?:CockpitTab; embedded?:boolean; onTabChange?:(tab:CockpitTab)=>void;
@@ -82,24 +82,49 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   window.addEventListener('hashchange',onHash);
   return()=>window.removeEventListener('hashchange',onHash);
  },[onTabChange]);
+ const sessionRevision=useRef(0);
  const [ledgerRevision,setLedgerRevision]=useState(0);
- const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[spectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
+ const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[lastSpectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
  const importRevision=useRef(0);
+ const exportRevision=useRef(0);
+ const [exportError,setExportError]=useState('');
+ useEffect(()=>()=>{exportRevision.current++;},[]);
+ function invalidateExport(){
+  exportRevision.current++;
+  setNotebookFile(null);
+  setExportError('');
+ }
  const [instrument,setInstrument]=useState<InstrumentImport|null>(null),[filename,setFilename]=useState(''),[fileHash,setFileHash]=useState(''),[seriesIndex,setSeriesIndex]=useState(0),[instrumentError,setInstrumentError]=useState('');
- const [events,setEvents]=useState<Event[]>([]),[note,setNote]=useState(''),[exportHash,setExportHash]=useState('');
+ const [events,setEvents]=useState<Event[]>([]),[note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
  const series=useMemo(()=>instrument ? instrumentSeries(instrument.readings) : [],[instrument]);
  const selected=series[seriesIndex];
  const stats=useMemo(()=>selected?instrumentStatistics(selected):null,[selected]);
  function record(kind:string,state:Event['state'],summary:string,payload:unknown){
+  // Workbench callbacks capture the session in which the run started.
+  if(ledgerRevision!==sessionRevision.current)return;
   setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
-  setExportHash('');
+  invalidateExport();
+ }
+ // Keep the previous calculation available only when its inputs match the editor.
+ const spectrum=lastSpectrum?.formula===formula.trim() && lastSpectrum.charge===charge ? lastSpectrum : null;
+ function updateFormula(value:string){
+  setFormula(value);
+  setMassError('');
  }
  function massRun(event:FormEvent){
   event.preventDefault();setMassError('');
   try{
    const result=calculateIsotopeEnvelope(formula.trim(),charge);
    setSpectrum(result);record('Isotope envelope','SIMULATED',result.formula+' · charge +'+charge+' · '+result.peaks.length+' clusters',result);
-  }catch(error){setSpectrum(null);setMassError(error instanceof Error?error.message:'Calculation failed.');}
+  }catch(error){setMassError(error instanceof Error?error.message:'Calculation failed.');}
+ }
+ function clearSession(){
+  // A file still being read or hashed belongs to the previous notebook.
+  importRevision.current++;
+  setEvents([]);
+  invalidateExport();
+  sessionRevision.current++;
+  setLedgerRevision(sessionRevision.current);
  }
  async function importFile(file?:File){
   if(!file)return;
@@ -109,7 +134,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    if(file.size>2000000)throw new Error('Maximum supported file size is 2 MB.');
    const bytes=await file.arrayBuffer();
    if(revision!==importRevision.current)return;
-   const parsed=parseInstrumentText(new TextDecoder().decode(bytes),file.name);
+   const parsed=parseInstrumentBytes(bytes,file.name);
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
    if(revision!==importRevision.current)return;
    setInstrument(parsed);setFilename(file.name);setFileHash(hash);setSeriesIndex(0);
@@ -117,9 +142,18 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   }catch(error){if(revision===importRevision.current)setInstrumentError(error instanceof Error?error.message:'Import failed.');}
  }
  async function notebookExport(){
-  const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.',events};
-  const value=JSON.stringify(payload),hash=await sha256(value);
-  setExportHash(hash);download('gic-virtual-lab-notebook.json',JSON.stringify({payload,sha256:hash},null,2));
+  invalidateExport();
+  const revision=exportRevision.current;
+  try {
+   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.',events};
+   const hash=await sha256(JSON.stringify(payload));
+   if(revision!==exportRevision.current)return;
+   const json=JSON.stringify({payload,sha256:hash},null,2);
+   download('gic-virtual-lab-notebook.json',json);
+   setNotebookFile({hash,json});
+  } catch {
+   if(revision===exportRevision.current)setExportError('Could not export the notebook. Check browser download permissions and try again.');
+  }
  }
  return <section className="ph-no-capture min-w-0 space-y-5 text-slate-950" data-ph-mask="true" data-ph-no-capture="true">
   {shareError&&<p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">{shareError}</p>}
@@ -133,19 +167,19 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   </nav>}
   <div role="tabpanel" aria-label={embedded ? tabs.find(item=>item.id===tab)?.label : undefined} id={'lab-panel-'+tab} aria-labelledby={embedded ? undefined : 'lab-tab-'+tab} className="min-w-0">
    <div hidden={tab!=='simulation'}><VirtualLabWorkbench accessToken={accessToken} onEvidence={e=>record('RK4 experiment','SIMULATED',e.protocol.parameter+' · '+e.runs+' trajectories · '+e.sha256.slice(0,12)+'…',e)}/></div>
-   <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{setFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
+   <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
    <div hidden={tab!=='rhodopsin'}><RhodopsinWorkbench key={shared?.tool==='rho'?JSON.stringify(shared.settings):'default-rho'} initialSettings={shared?.tool==='rho'?shared.settings:undefined} accessToken={accessToken} onEvidence={value=>record('RHO model','SIMULATED','Approved four-state RK4 simulation',value)}/></div>
    <div hidden={tab!=='optics'}><OpticalSandbox key={shared?.tool==='optics'?JSON.stringify(shared.settings):'default-optics'} initialSettings={shared?.tool==='optics'?shared.settings:undefined} onEvidence={value=>record('Optical sandbox','SIMULATED','Generated a synthetic optical frame',value)}/></div>
    {tab==='mass'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><FlaskConical size={20}/> Isotope-envelope calculator</h3>
     <p className="text-sm text-slate-600">Convolve actual isotope masses and approximate natural abundances. This calculates a molecular precursor envelope from a known formula; it cannot identify a compound in a sample.</p>
-    <form onSubmit={massRun} className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"><label className="text-sm font-medium">CHNO formula<input required maxLength={80} value={formula} onChange={e=>setFormula(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 p-3 font-mono"/></label><label className="text-sm font-medium">Positive charge<select value={charge} onChange={e=>setCharge(Number(e.target.value))} className="mt-1 block w-full rounded-lg border border-slate-300 p-3">{[1,2,3,4,5].map(v=><option key={v} value={v}>+{v}</option>)}</select></label><button className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white" type="submit">Calculate</button></form>
-    <div className="flex flex-wrap gap-2">{[['Retinal','C20H28O'],['Caffeine','C8H10N4O2'],['Glucose','C6H12O6']].map(([label,chemical])=><button key={chemical} type="button" onClick={()=>setFormula(chemical)} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800">{label} · {chemical}</button>)}</div>
+    <form onSubmit={massRun} className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"><label className="text-sm font-medium">CHNO formula<input required maxLength={80} value={formula} onChange={e=>updateFormula(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 p-3 font-mono"/></label><label className="text-sm font-medium">Positive charge<select value={charge} onChange={e=>{setCharge(Number(e.target.value));setMassError('');}} className="mt-1 block w-full rounded-lg border border-slate-300 p-3">{[1,2,3,4,5].map(v=><option key={v} value={v}>+{v}</option>)}</select></label><button className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white" type="submit">Calculate</button></form>
+    <div className="flex flex-wrap gap-2">{[['Retinal','C20H28O'],['Caffeine','C8H10N4O2'],['Glucose','C6H12O6']].map(([label,chemical])=><button key={chemical} type="button" onClick={()=>updateFormula(chemical)} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800">{label} · {chemical}</button>)}</div>
     {massError&&<p role="alert" className="text-sm text-red-700">{massError}</p>}
     {spectrum&&<><div className="grid gap-3 sm:grid-cols-3">{[['Monoisotopic m/z',spectrum.monoisotopic_mz.toFixed(6)],['Peak clusters',String(spectrum.peaks.length)],['Probability retained',(100*spectrum.displayed_probability).toFixed(3)+'%']].map(([label,value])=><div key={label} className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 font-mono text-lg font-semibold">{value}</p></div>)}</div><IsotopePlot spectrum={spectrum}/><div className="max-h-64 overflow-auto rounded-xl border border-slate-200"><table className="w-full text-left text-xs"><thead><tr className="bg-slate-100"><th className="p-2">Nominal shift</th><th className="p-2">m/z</th><th className="p-2">Intensity</th><th className="p-2">Probability</th></tr></thead><tbody>{spectrum.peaks.map(p=><tr key={p.nominal_shift} className="border-t border-slate-100"><td className="p-2">{p.nominal_shift}</td><td className="p-2 font-mono">{p.mz.toFixed(6)}</td><td className="p-2">{p.relative_intensity.toFixed(3)}%</td><td className="p-2">{p.probability.toExponential(3)}</td></tr>)}</tbody></table></div><button type="button" onClick={()=>download('isotope-envelope-'+spectrum.formula+'.json',JSON.stringify(spectrum,null,2))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Export spectrum</button><p className="text-xs leading-5 text-slate-600">{spectrum.limitations}</p></>}
    </section>}
    {tab==='instrument'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-    <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. No upload to Gemini or the GIC server.</p>
+    <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load UTF-8 CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. No upload to Gemini or the GIC server.</p>
     <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>{
       const file=e.currentTarget.files?.[0];
       e.currentTarget.value='';
@@ -159,8 +193,15 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    </section>}
    <section hidden={tab!=='notebook'} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><Database size={20}/> Research notebook</h3><p className="text-sm text-slate-600">A session-level record of simulated runs, locally inspected imports and researcher notes. Exports are hashed but not signed .vlab evidence bundles.</p>
-    <div className="flex flex-wrap gap-2"><button disabled={!events.length} onClick={()=>void notebookExport()} type="button" className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/> Export with SHA-256</button><button type="button" onClick={()=>{setEvents([]);setExportHash('');setLedgerRevision(n=>n+1);}} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Clear session</button></div>
-    {exportHash&&<p className="break-all font-mono text-xs">Export SHA-256: {exportHash}</p>}
+    <div className="flex flex-wrap gap-2"><button disabled={!events.length} onClick={()=>void notebookExport()} type="button" className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/> Export with SHA-256</button><button type="button" onClick={clearSession} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Clear session</button></div>
+    {exportError&&<p role="alert" className="text-sm text-red-700">{exportError}</p>}
+    {notebookFile&&<div className="space-y-2">
+     <p role="status" className="break-all font-mono text-xs">Export SHA-256: {notebookFile.hash}</p>
+     <details>
+      <summary className="cursor-pointer text-sm">If the download didn’t start, copy the notebook JSON</summary>
+      <label className="block text-sm">Notebook JSON<textarea readOnly rows={5} value={notebookFile.json} className="mt-2 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs"/></label>
+     </details>
+    </div>}
     <form onSubmit={e=>{e.preventDefault();if(note.trim()){record('Research note','INFERRED',note.trim().slice(0,200),{text:note.trim()});setNote('');}}} className="space-y-2"><label className="block text-sm font-semibold">Research note<textarea rows={3} maxLength={3000} value={note} onChange={e=>setNote(e.target.value)} className="mt-2 block w-full rounded-lg border border-slate-300 p-3"/></label><button disabled={!note.trim()} className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50" type="submit">Add note</button></form>
     {events.length===0?<p className="rounded-lg bg-slate-50 p-5 text-sm">No notebook entries yet. Run a simulation, calculate an isotope spectrum, or import data.</p>:<ol className="space-y-3">{events.slice().reverse().map(e=><li key={e.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap gap-3 text-xs"><strong className="text-blue-800">{e.kind}</strong><span className="text-amber-800">{e.state}</span><time className="text-slate-500">{e.time}</time></div><p className="mt-2 break-words text-sm">{e.summary}</p></li>)}</ol>}
     <EvidenceLedgerPanel key={ledgerRevision} entries={events}/>

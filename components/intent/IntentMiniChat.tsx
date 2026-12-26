@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { INTENT_CHECKPOINTS, type IntentCheckpoint } from '@/lib/intent-models';
 import { takeEntryPrompt } from '@/lib/product-onboarding';
 import { trackConversion } from '@/lib/conversion-events';
+import { readMiniAnswer } from '@/lib/intent-mini-stream';
 import InferenceExamples from './InferenceExamples';
 
 export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheckpoint }) {
@@ -42,26 +43,14 @@ export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheck
         throw new Error(result?.error || 'Inference could not start. Please try again.');
       }
       if (!response.body) throw new Error('Streaming is unavailable.');
-      const reader = response.body.getReader(), decoder = new TextDecoder();
-      let pending = '', finished = false;
-      try {
-        while (true) {
-          const chunk = await reader.read();
-          pending += decoder.decode(chunk.value, { stream: !chunk.done });
-          let end: number;
-          while ((end = pending.indexOf('\n')) !== -1) {
-            const line = pending.slice(0, end); pending = pending.slice(end + 1);
-            if (!line.trim()) continue;
-            const result = JSON.parse(line) as { error?: string; text?: string; done?: boolean; status?: string };
-            if (result.error) throw new Error(result.error);
-            if (typeof result.text === 'string') { setAnswer(result.text); setStatus('Streaming…'); }
-            else if (result.status) setStatus('Waiting for a GPU…');
-            if (result.done) { finished = true; setStatus('Complete'); trackConversion('gic_run_completed', { tool: checkpoint }); }
-          }
-          if (chunk.done) break;
-        }
-        if (!finished) throw new Error('The stream ended before completion. Please try again.');
-      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+      const finalAnswer = await readMiniAnswer(response.body, event => {
+        if ('text' in event) { setAnswer(event.text); setStatus('Streaming…'); }
+        else setStatus('Waiting for a GPU…');
+      });
+      controller.signal.throwIfAborted();
+      setAnswer(finalAnswer);
+      setStatus('Complete');
+      trackConversion('gic_run_completed', { tool: checkpoint });
     } catch (cause) {
       if (controller.signal.aborted) setStatus('Stream stopped');
       else { setError(cause instanceof Error ? cause.message : 'Inference failed.'); setStatus('Unable to complete'); }
