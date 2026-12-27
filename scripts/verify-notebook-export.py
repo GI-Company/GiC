@@ -3,7 +3,7 @@ create app/local-check/page.tsx with these two lines, then run Next dev on
 127.0.0.1:3972. Never deploy the fixture.
 
 import ScientificCockpit from '@/components/virtual-lab/ScientificCockpit';
-export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken=""/>}
+export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken="offline-fixture"/>}
 """
 import hashlib
 import json
@@ -43,6 +43,16 @@ def check(browser):
     clear = page.get_by_role('button', name='Clear session')
     instruments = page.get_by_role('tab', name='Instrument analysis')
     notebook = page.get_by_role('tab', name='Evidence notebook')
+    # Sibling key collisions used to strand stale archives on notebook updates.
+    archive = page.get_by_role('region', name='Saved research')
+    expect(archive).to_have_count(1)
+    note('first')
+    note('second')
+    expect(archive).to_have_count(1)
+    clear.click()
+    expect(archive).to_have_count(1)
+    expect(export).to_be_disabled()
+
     dataset = page.get_by_label('Select numeric dataset')
     sample = {'name': 'sensor.csv', 'mimeType': 'text/csv', 'buffer': b'value,unit\n12,mV'}
     page.get_by_role('tab', name='Virtual mass spec').click()

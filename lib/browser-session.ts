@@ -32,11 +32,17 @@ function readStored() {
   }
 }
 
+function notifySessionChange() {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+    window.dispatchEvent(new Event('gic-session-change'));
+}
+
 export function saveBrowserSession(next: AuthSession | null, expected?: string): Promise<boolean> {
   return exclusive('storage', async () => {
     if (expected !== undefined && localStorage.getItem(AUTH_STORAGE_KEY) !== expected) return false;
     if (next) localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(next));
     else localStorage.removeItem(AUTH_STORAGE_KEY);
+    notifySessionChange();
     return true;
   });
 }
@@ -53,6 +59,7 @@ export function clearBrowserSession(previous: AuthSession): Promise<void> {
     const current = readStored()?.session;
     if (current && (current.access_token === previous.access_token || sameAccount(previous, current))) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      notifySessionChange();
     }
   });
 }
