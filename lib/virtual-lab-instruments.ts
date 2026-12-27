@@ -142,7 +142,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    // Only absent times may fall back to the accepted reading index.
    const parsedTime=numeric(row,timeKeys);
    if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;rejected++;continue;}
-   readings.push({time:parsedTime,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
+   readings.push({time:parsedTime,value,index:readings.length,channel:String(row.channel??'default'),unit:String(row.unit??'unspecified')});
   }catch{rejected++;}
  }
  if(!readings.length && duplicateField)throw new Error('Duplicate JSONL reading fields. Use each measurement, time, channel or unit field only once per row.');
