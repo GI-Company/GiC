@@ -3,7 +3,9 @@ export type Reading = { time:number|null; value:number; channel:string; unit:str
 export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
 const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
-const columnGroups=[keys,timeKeys,['channel','sensor'],['unit','units']];
+const labelGroups = [['channel','sensor'],['unit','units']];
+const labelKeys = labelGroups.flat();
+const columnGroups=[keys,timeKeys,...labelGroups];
 const instrumentColumns=new Set(columnGroups.flat());
 function numeric(row:Record<string,unknown>, names:string[]):number|null {
  for(const key of names){const v=row[key];if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}
@@ -56,13 +58,13 @@ function csvHeader(fields: string[] | null) {
 
 // JSON.parse validates the syntax but keeps only the last occurrence of a key.
 // Walk the validated source once to check top-level instrument keys only.
-function hasDuplicateReadingField(line: string, row: object) {
+function prepareJsonFields(line: string, row: Record<string, unknown>) {
  // Every key needs a colon. If the total equals the surviving key count,
  // there cannot be overwritten keys. Nested fields or text may add colons,
  // so any surplus still needs the full check.
  let remaining = Object.keys(row).length;
  for (let i = line.indexOf(':'); i !== -1 && remaining >= 0; i = line.indexOf(':', i + 1)) remaining--;
- if (remaining === 0) return false;
+ if (remaining === 0 && !labelKeys.some(key => typeof row[key] === 'number')) return true;
 
  const seen = new Set<string>();
  let depth = 0;
@@ -83,11 +85,20 @@ function hasDuplicateReadingField(line: string, row: object) {
    // Decode escapes so "value" and "val\u0075e" identify the same field.
    const name: string = escaped ? JSON.parse(line.slice(start, i + 1)) : line.slice(start + 1, i);
    if (!instrumentColumns.has(name)) continue;
-   if (seen.has(name)) return true;
+   if (seen.has(name)) return false;
    seen.add(name);
+   // Like CSV, labels are text. Parsed numbers can round together or overflow.
+   // Preserve the validated source token for labels only, never measurements.
+   if (labelKeys.includes(name) && typeof row[name] === 'number') {
+    let from = next + 1;
+    while (from < line.length && /\s/.test(line[from])) from++;
+    let end = from;
+    while (end < line.length && !/[\s,}]/.test(line[end])) end++;
+    row[name] = line.slice(from, end);
+   }
   }
  }
- return false;
+ return true;
 }
 
 function csvRow(cols:string[], header:string[]){
@@ -134,8 +145,8 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
   try{
    const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
-   if(typeof line==='string' && hasDuplicateReadingField(line, data)){duplicateField=true;rejected++;continue;}
    const row=data as Record<string,unknown>;
+   if(typeof line==='string' && !prepareJsonFields(line, row)){duplicateField=true;rejected++;continue;}
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
    const value=numeric(row,keys);
    if(value===null){rejected++;continue;}
