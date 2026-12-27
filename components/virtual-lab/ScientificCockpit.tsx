@@ -14,6 +14,7 @@ const OpticalSandbox=dynamic(()=>import('./OpticalSandbox'));
 const EvidenceLedgerPanel=dynamic(()=>import('./EvidenceLedgerPanel'));
 export type CockpitTab='simulation'|'structure'|'rhodopsin'|'mass'|'instrument'|'optics'|'notebook';
 type Tab = CockpitTab;
+const notebookLimit = 200;
 type Event={id:string;kind:string;state:'SIMULATED'|'UNKNOWN'|'INFERRED';summary:string;time:string;payload:unknown};
 const tabs:Array<{id:Tab;label:string;subtitle:string}>=[
  {id:'structure',label:'Multi-scale world',subtitle:'Tissue → cell → protein'},
@@ -102,14 +103,20 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   setExportError('');
  }
  const [instrument,setInstrument]=useState<InstrumentImport|null>(null),[filename,setFilename]=useState(''),[fileHash,setFileHash]=useState(''),[seriesIndex,setSeriesIndex]=useState(0),[instrumentError,setInstrumentError]=useState('');
- const [events,setEvents]=useState<Event[]>([]),[note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
+ const [{events,omitted},setNotebook]=useState<{events:Event[];omitted:number}>({events:[],omitted:0});
+ const omissionNotice=omitted ? 'Earlier entries omitted: '+omitted+'.' : '';
+ const [note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
  const series=useMemo(()=>instrument ? instrumentSeries(instrument.readings) : [],[instrument]);
  const selected=series[seriesIndex];
  const stats=useMemo(()=>selected?instrumentStatistics(selected):null,[selected]);
  function record(kind:string,state:Event['state'],summary:string,payload:unknown){
   // Workbench callbacks capture the session in which the run started.
   if(ledgerRevision!==sessionRevision.current)return;
-  setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
+  const entry={id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()};
+  setNotebook(previous=>({
+   events:[...previous.events,entry].slice(-notebookLimit),
+   omitted:previous.omitted+(previous.events.length===notebookLimit ? 1 : 0),
+  }));
   invalidateExport();
  }
  // Keep the previous calculation available only when its inputs match the editor.
@@ -128,7 +135,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  function clearSession(){
   // A file still being read or hashed belongs to the previous notebook.
   importRevision.current++;
-  setEvents([]);
+  setNotebook({events:[],omitted:0});
   invalidateExport();
   sessionRevision.current++;
   setLedgerRevision(sessionRevision.current);
@@ -152,7 +159,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   invalidateExport();
   const revision=exportRevision.current;
   try {
-   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.',events};
+   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.'+(omissionNotice ? ' '+omissionNotice : ''),events};
    const hash=await sha256(JSON.stringify(payload));
    if(revision!==exportRevision.current)return;
    const json=JSON.stringify({payload,sha256:hash},null,2);
@@ -172,6 +179,11 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   {!embedded && <nav aria-label="Lab workspaces" className="flex gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-white p-2" role="tablist">
    {tabs.map(t=><button key={t.id} type="button" role="tab" id={'lab-tab-'+t.id} aria-controls={'lab-panel-'+t.id} aria-selected={tab===t.id} tabIndex={tab===t.id?0:-1} onKeyDown={e=>{const index=tabs.findIndex(item=>item.id===t.id);const next=e.key==='ArrowRight'?(index+1)%tabs.length:e.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;if(next>=0){e.preventDefault();setTab(tabs[next].id);document.getElementById('lab-tab-'+tabs[next].id)?.focus();}}} onClick={()=>setTab(t.id)} className={'min-w-36 shrink-0 rounded-lg px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-blue-700 '+(tab===t.id?'bg-blue-700 text-white':'bg-slate-50 hover:bg-slate-100')}><strong className="block text-xs">{t.label}</strong><span className="mt-1 block text-[11px] opacity-75">{t.subtitle}</span></button>)}
   </nav>}
+    <div role="status" aria-atomic="true">
+     {events.length===notebookLimit && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      Notebook full. Export now to keep the oldest entry before adding another. Notebook and ledger exports include only the latest {notebookLimit} entries. {omissionNotice && <>{omissionNotice} Only the notebook JSON records this count.</>}
+     </p>}
+    </div>
   <div role="tabpanel" aria-label={embedded ? tabs.find(item=>item.id===tab)?.label : undefined} id={'lab-panel-'+tab} aria-labelledby={embedded ? undefined : 'lab-tab-'+tab} className="min-w-0">
    <div hidden={tab!=='simulation'}><VirtualLabWorkbench accessToken={accessToken} onEvidence={e=>record('RK4 experiment','SIMULATED',e.protocol.parameter+' · '+e.runs+' trajectories · '+e.sha256.slice(0,12)+'…',e)}/></div>
    <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
