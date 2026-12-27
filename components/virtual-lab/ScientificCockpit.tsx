@@ -14,6 +14,7 @@ const OpticalSandbox=dynamic(()=>import('./OpticalSandbox'));
 const EvidenceLedgerPanel=dynamic(()=>import('./EvidenceLedgerPanel'));
 export type CockpitTab='simulation'|'structure'|'rhodopsin'|'mass'|'instrument'|'optics'|'notebook';
 type Tab = CockpitTab;
+const notebookLimit = 200;
 type Event={id:string;kind:string;state:'SIMULATED'|'UNKNOWN'|'INFERRED';summary:string;time:string;payload:unknown};
 const tabs:Array<{id:Tab;label:string;subtitle:string}>=[
  {id:'structure',label:'Multi-scale world',subtitle:'Tissue → cell → protein'},
@@ -102,14 +103,20 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   setExportError('');
  }
  const [instrument,setInstrument]=useState<InstrumentImport|null>(null),[filename,setFilename]=useState(''),[fileHash,setFileHash]=useState(''),[seriesIndex,setSeriesIndex]=useState(0),[instrumentError,setInstrumentError]=useState('');
- const [events,setEvents]=useState<Event[]>([]),[note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
+ const [{events,omitted},setNotebook]=useState<{events:Event[];omitted:number}>({events:[],omitted:0});
+ const omissionNotice=omitted ? 'Earlier entries omitted: '+omitted+'.' : '';
+ const [note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
  const series=useMemo(()=>instrument ? instrumentSeries(instrument.readings) : [],[instrument]);
  const selected=series[seriesIndex];
  const stats=useMemo(()=>selected?instrumentStatistics(selected):null,[selected]);
  function record(kind:string,state:Event['state'],summary:string,payload:unknown){
   // Workbench callbacks capture the session in which the run started.
   if(ledgerRevision!==sessionRevision.current)return;
-  setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
+  const entry={id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()};
+  setNotebook(previous=>({
+   events:[...previous.events,entry].slice(-notebookLimit),
+   omitted:previous.omitted+(previous.events.length===notebookLimit ? 1 : 0),
+  }));
   invalidateExport();
  }
  // Keep the previous calculation available only when its inputs match the editor.
@@ -128,7 +135,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  function clearSession(){
   // A file still being read or hashed belongs to the previous notebook.
   importRevision.current++;
-  setEvents([]);
+  setNotebook({events:[],omitted:0});
   invalidateExport();
   sessionRevision.current++;
   setLedgerRevision(sessionRevision.current);
@@ -152,7 +159,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   invalidateExport();
   const revision=exportRevision.current;
   try {
-   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.',events};
+   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.'+(omissionNotice ? ' '+omissionNotice : ''),events};
    const hash=await sha256(JSON.stringify(payload));
    if(revision!==exportRevision.current)return;
    const json=JSON.stringify({payload,sha256:hash},null,2);
@@ -200,6 +207,11 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    </section>}
    <section hidden={tab!=='notebook'} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><Database size={20}/> Research notebook</h3><p className="text-sm text-slate-600">A session-level record of simulated runs, locally inspected imports and researcher notes. Exports are hashed but not signed .vlab evidence bundles.</p>
+    <div role="status" aria-atomic="true">
+     {events.length===notebookLimit && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      Notebook full. Export now to keep the oldest entry before adding another. Notebook and ledger exports include only the latest {notebookLimit} entries. {omissionNotice}
+     </p>}
+    </div>
     <div className="flex flex-wrap gap-2"><button disabled={!events.length} onClick={()=>void notebookExport()} type="button" className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/> Export with SHA-256</button><button type="button" onClick={clearSession} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Clear session</button></div>
     {exportError&&<p role="alert" className="text-sm text-red-700">{exportError}</p>}
     {notebookFile&&<div className="space-y-2">
