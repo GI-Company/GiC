@@ -112,3 +112,21 @@ test('disconnect aborts the upstream fetch',async()=>{
   const h=harness();let signal;h.fetch=async(_url,init)=>{signal=init.signal;return init.method==='POST'?Response.json({event_id:'abc'}):new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('event: heartbeat\ndata: null\n\n'));},cancel(){}}));};
   const r=await h.load('app/api/intent/mini/route').POST(req());await r.body.cancel();assert.equal(signal.aborted,true);
 });
+
+test('INTENT Mini delivers a completed answer with CR-only SSE boundaries', async () => {
+  const h = harness();
+  upstream(h, ['event: generating\rdata: ["a"]\r\r', 'event: complete\rdata: ["ab"]\r', '\r']);
+  const result = await h.load('app/api/intent/mini/route').POST(req());
+  const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(frames.at(-1), {text: 'ab', done: true});
+});
+
+test('SSE line limit excludes delimiters even for split CRLF', async () => {
+  const {gradioEvents} = harness().load('lib/intent-hf-stream');
+  const line = 'data: ' + 'x'.repeat(99_994);
+  const body = stream([line + '\r', '', '\n\r\n']);
+  const events = [];
+  for await (const event of gradioEvents(body)) events.push(event);
+  assert.deepEqual(events.map(event => event.data.length), [99_994]);
+  await assert.rejects(gradioEvents(stream([line + 'x\r\r'])).next(), /Oversized/);
+});
