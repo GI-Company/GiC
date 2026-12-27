@@ -5,7 +5,7 @@ import { BookMarked, Download, RefreshCw, Trash2 } from 'lucide-react';
 import { AUTH_STORAGE_KEY } from '@/lib/browser-session';
 import { instrumentSeries, instrumentStatistics, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 import {
-  availableSlot, capacity, differences, encodeSnapshot, matchesImport, snapshotStore,
+  availableSlot, capacity, snapshotEntryLimit, differences, encodeSnapshot, matchesImport, snapshotStore,
   type NotebookEntry, type Snapshot, type SnapshotMeta,
 } from '@/lib/virtual-lab-snapshots';
 
@@ -45,6 +45,11 @@ function Review({snapshot,index,select}:{snapshot:Snapshot;index:number;select:(
   }
   return <article className="min-w-0 break-words rounded-xl border border-slate-200 bg-white p-4">
     <p className="text-xs font-semibold text-emerald-800">SHA-256 matched · {snapshot.events.length} entries</p>
+    {snapshot.events.length === snapshotEntryLimit && <p className="mt-2 text-sm font-medium text-amber-900">
+      {snapshot.omitted === undefined
+        ? 'This snapshot reached the notebook limit. The number of earlier entries omitted is unknown.'
+        : 'Earlier entries omitted: ' + snapshot.omitted + '.'}
+    </p>}
     <h5 className="mt-1 font-semibold">{snapshot.title}</h5>
     <p className="text-xs text-slate-600">{snapshot.project} · {date(snapshot.created_at)}</p>
     <label className="mt-4 block text-sm font-semibold">Inspect entry
@@ -83,8 +88,8 @@ function Comparison({a,b}:{a:View;b:View}) {
   </div>;
 }
 
-type Props = {token:string; entries:NotebookEntry[]; instrument:InstrumentImport|null; fileHash:string};
-export default function NotebookArchive({token,entries,instrument,fileHash}:Props) {
+type Props = {token:string; entries:NotebookEntry[]; omitted:number; instrument:InstrumentImport|null; fileHash:string};
+export default function NotebookArchive({token,entries,omitted,instrument,fileHash}:Props) {
   const [rows,setRows] = useState<SnapshotMeta[]|null>(null);
   const [project,setProject]=useState(''), [title,setTitle]=useState('');
   const [include,setInclude]=useState(false);
@@ -133,7 +138,7 @@ export default function NotebookArchive({token,entries,instrument,fileHash}:Prop
   function save() {
     void perform(async store=>{
       const data=await encodeSnapshot(project,title,entries,include && attachable && instrument
-        ? {sourceHash:fileHash, readings:instrument.readings, rejected:instrument.rejected} : undefined);
+        ? {sourceHash:fileHash, readings:instrument.readings, rejected:instrument.rejected} : undefined, omitted);
       const {snapshot: saved, existingHistory} = await store.save(data, availableSlot(rows ?? []));
       return ()=>{
         setRows(existingHistory ?? [saved, ...(rows ?? [])]);

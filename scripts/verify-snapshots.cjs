@@ -133,3 +133,25 @@ test('snapshots preserve sample order without inventing timestamps', async () =>
     await assert.rejects(encodeSnapshot('Project', 'Trial', events, {...data, readings}), /invalid/);
   }
 });
+
+test('full snapshots retain an integrity-checked omission count without guessing for older saves', async () => {
+  const retained = Array.from({length:200}, (_, i) => ({...events[1], id:String(i)}));
+  const saved = await encodeSnapshot('Project','Trial',retained,undefined,3);
+  assert.equal(JSON.parse(saved.body).omitted, 3);
+  assert.equal((await decodeSnapshot(saved)).omitted, 3);
+  const full = await encodeSnapshot('Project','Trial',retained);
+  assert.equal((await decodeSnapshot(full)).omitted, 0);
+  assert.notEqual(full.sha256, saved.sha256);
+  const legacy = JSON.parse(saved.body);
+  delete legacy.omitted;
+  const row = data => {
+    const body = JSON.stringify(data);
+    return {...saved, body, sha256:createHash('sha256').update(body).digest('hex')};
+  };
+  assert.equal((await decodeSnapshot(row(legacy))).omitted, undefined);
+  await assert.rejects(decodeSnapshot({...saved, body:full.body}), /checksum/);
+  for (const omitted of [-1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(decodeSnapshot(row({...legacy, omitted})), /invalid/);
+  }
+  await assert.rejects(encodeSnapshot('Project','Trial',events,undefined,1), /invalid/);
+});

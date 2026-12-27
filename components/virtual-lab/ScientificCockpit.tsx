@@ -223,7 +223,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
      </details>
     </div>}
     <form onSubmit={e=>{e.preventDefault();if(note.trim()){record('Research note','INFERRED',note.trim().slice(0,200),{text:note.trim()});setNote('');}}} className="space-y-2"><label className="block text-sm font-semibold">Research note<textarea rows={3} maxLength={3000} value={note} onChange={e=>setNote(e.target.value)} className="mt-2 block w-full rounded-lg border border-slate-300 p-3"/></label><button disabled={!note.trim()} className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50" type="submit">Add note</button></form>
-    {accessToken && tab==='notebook' && <NotebookArchive key={`archive-${ledgerRevision}`} entries={events} token={accessToken} instrument={instrument} fileHash={fileHash}/>}
+    {accessToken && tab==='notebook' && <NotebookArchive key={`archive-${ledgerRevision}`} entries={events} omitted={omitted} token={accessToken} instrument={instrument} fileHash={fileHash}/>}
     {events.length===0?<p className="rounded-lg bg-slate-50 p-5 text-sm">No notebook entries yet. Run a simulation, calculate an isotope spectrum, or import data.</p>:<ol className="space-y-3">{events.slice().reverse().map(e=><li key={e.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap gap-3 text-xs"><strong className="text-blue-800">{e.kind}</strong><span className="text-amber-800">{e.state}</span><time className="text-slate-500">{e.time}</time></div><p className="mt-2 break-words text-sm">{e.summary}</p></li>)}</ol>}
     <EvidenceLedgerPanel key={ledgerRevision} entries={events}/>
    </section>
