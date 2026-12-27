@@ -429,17 +429,83 @@ test('a restored workspace refreshes expired credentials immediately and respect
   }
 });
 
-test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
-  // Execute the actual submit handler with local component state and a synthetic response.
+function intentHandler(name) {
   const source = fs.readFileSync(path.join(root, 'components/intent/IntentClient.tsx'), 'utf8');
   const file = ts.createSourceFile('IntentClient.tsx', source, ts.ScriptTarget.Latest, true);
-  function findSend(node) {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'send') return node;
-    return ts.forEachChild(node, findSend);
+  function find(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) return node;
+    return ts.forEachChild(node, find);
   }
-  const handler = ts.transpileModule(findSend(file).getText(file), {
+  return ts.transpileModule(find(file).getText(file), {
     compilerOptions: {target: ts.ScriptTarget.ES2022},
   }).outputText;
+}
+
+function sessionHarness() {
+  const ignore = () => {};
+  let finish;
+  const reply = new Promise(resolve => { finish = resolve; });
+  const state = {
+    message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
+    imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
+    workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
+    fetch:() => reply, intentSender:{reset:ignore, post:async () => {
+      const response = await reply;
+      return {response, data:await response.json()};
+    }},
+    crypto, trackConversion:ignore, setMessage:ignore, setImageAttachment:ignore,
+    setBusy:value => { state.busy = value; },
+    setSessionId:value => { state.sessionId = value; },
+    setTurns:update => { state.turns = typeof update === 'function' ? update(state.turns) : update; },
+    setError:ignore, setFeedbackDraft:ignore, setFeedbackError:ignore,
+    setActiveConversationId:ignore, textareaRef:{current:null},
+  };
+  const handlers = vm.runInNewContext(
+    ['send', 'newChat', 'openConversation'].map(intentHandler).join('\n') +
+    '\n({send, newChat, openConversation})', state);
+  return {state, finish, submit: () => handlers.send({preventDefault:ignore}), ...handlers};
+}
+
+test('New session detaches late INTENT replies and errors without blocking a newer request', async () => {
+  for (const status of [200, 503]) {
+    const {state, submit, newChat, finish} = sessionHarness();
+    const pending = submit();
+    assert.equal(state.busy, true);
+    newChat();
+    assert.equal(state.busy, false);
+    state.message = 'Next';
+    state.fetch = () => new Promise(() => {});
+    state.intentSender.post = state.fetch;
+    state.setError = error => { state.error = error; };
+    void submit();
+    finish(Response.json({answer:'Old reply', session_id:'original'}, {status}));
+    await pending;
+    assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Next']);
+    assert.equal(state.busy, true);
+    assert.equal(state.error, '');
+    assert.equal(state.sessionId, null);
+  }
+});
+
+test('a pending history load cannot take over a new submission', async () => {
+  const {state, submit, openConversation, finish} = sessionHarness();
+  state.accountUserId = 'fixture';
+  state.setHistoryError = error => { state.historyError = error; };
+  state.loadMessages = async () => [{role:'user', content:'Old chat'}];
+  state.setModel = () => {};
+  const loading = openConversation({id:'old', inference_session_id:'old'});
+  const pending = submit();
+  await loading;
+  assert.equal(state.historyError, '');
+  assert.equal(state.sessionId, null);
+  assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Hello']);
+  finish(Response.json({error:'Unavailable'}, {status:503}));
+  await pending;
+  assert.equal(state.busy, false);
+});
+
+test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
+  const handler = intentHandler('send');
   const denied = () => { throw new Error('Storage denied'); };
   const notice = harness({get: denied, set: denied}).load('lib/intent-upgrade-notice');
   for (const count of [1, 5, 6]) {
@@ -450,7 +516,7 @@ test('INTENT delivers counted responses even when upgrade preferences are blocke
     const ignore = () => {};
     const send = vm.runInNewContext(handler + '\nsend', {
       ...notice, message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
-      imageAttachment:null, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
+      imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
       workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
       fetch:async () => response, intentSender:{post:async () => ({response, data:await response.json()})},
       crypto, localStorage:{getItem:denied}, trackConversion:ignore, setMessage:ignore,

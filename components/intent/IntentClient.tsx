@@ -206,6 +206,8 @@ export default function IntentClient({
   const lastWorkbenchIdRef = useRef<string | null>(null);
   const nextWorkbenchNumberRef = useRef(0);
   const [imageAttachment, setImageAttachment] = useState<{ name: string; dataUrl: string } | null>(null);
+  // Starting a chat or another operation supersedes pending replies and history loads.
+  const sessionRevision = useRef(0);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -517,6 +519,8 @@ export default function IntentClient({
     if (!text || busy || !canSend) return;
     if (researchAgent !== 'off' && imageAttachment) { setError('Research agents currently support text only. Remove the image attachment.'); return; }
 
+    const revision = ++sessionRevision.current;
+    const isCurrent = () => revision === sessionRevision.current;
     const attachedImage = imageAttachment;
     hasSentRef.current = true;
     setTurns((current) => [...current, { role: 'user', text, researchAgent, imageName: attachedImage?.name }]);
@@ -543,6 +547,7 @@ export default function IntentClient({
           image_url: attachedImage?.dataUrl,
         }), accessToken);
 
+      if (!isCurrent()) return;
       const remaining = response.headers.get('X-RateLimit-Remaining');
       const reset = response.headers.get('X-RateLimit-Reset');
       if (!researchMode && remaining != null && Number.isFinite(Number(remaining))) {
@@ -553,17 +558,20 @@ export default function IntentClient({
       if (!researchMode && reset) setQuotaResetAt(reset);
 
       if (!response.ok) {
+        if (!isCurrent()) return;
         if (!researchMode && response.status === 429) setQuotaRemaining(0);
         if (data.auth_required && onRequireAuth) onRequireAuth();
         throw new Error(data.error || 'Request failed.');
       }
 
+      if (!isCurrent()) return;
       const answer = (researchAgent === 'off' ? data : { answer: data.answer, session_id: sessionId, mode: model, sources: [], warning: `Research assistant: ${data.agent} · External inference: ${data.provider}` }) as ChatResponse;
       trackConversion('gic_answer_received', { access: accessToken ? 'account' : 'guest', first_in_session: !turns.some((turn) => turn.role === 'assistant') });
       setSessionId(answer.session_id);
       const enrichedSources = search && answer.sources?.length
         ? await enrichSourcesWithPyScript(text, answer.sources)
         : answer.sources;
+      if (!isCurrent()) return;
       setTurns((current) => [
         ...current,
         {
@@ -590,7 +598,8 @@ export default function IntentClient({
             const title = text.length > 72 ? `${text.slice(0, 69)}…` : text;
             conversation = await createConversation(accessToken!, accountUserId, { title, model });
             conversationId = conversation.id;
-            setActiveConversationId(conversationId);
+            // Finish saving the original exchange without reopening it.
+            if (isCurrent()) setActiveConversationId(conversationId);
           }
 
           await saveExchange(accessToken!, accountUserId, conversationId, {
@@ -605,6 +614,7 @@ export default function IntentClient({
             inference_session_id: answer.session_id,
           });
 
+          if (!isCurrent()) return;
           const updatedAt = new Date().toISOString();
           const nextConversation: PersistedConversation = conversation
             ? { ...conversation, model, inference_session_id: answer.session_id, updated_at: updatedAt }
@@ -625,19 +635,22 @@ export default function IntentClient({
           // Re-read the canonical list so Recent sessions reflects persisted state,
           // not only optimistic client state.
           const refreshedConversations = await listConversations(accessToken!, accountUserId);
+          if (!isCurrent()) return;
           setConversations(refreshedConversations);
           setHistoryError('');
         } catch (cause) {
+          if (!isCurrent()) return;
           setHistoryError(cause instanceof Error ? cause.message : 'This response could not be saved to history.');
         }
       }
     } catch (cause) {
+      if (!isCurrent()) return;
       setTurns((current) => current.slice(0, -1));
       setMessage(text);
       setImageAttachment(attachedImage);
       setError(cause instanceof Error ? cause.message : 'Request failed.');
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
@@ -719,6 +732,8 @@ export default function IntentClient({
   async function manageBilling(){if(!accessToken||billingBusy)return;setBillingBusy(true);try{const r=await fetch('/api/billing/portal',{method:'POST',headers:{Authorization:`Bearer ${accessToken}`}});const data=await r.json() as {url?:string;error?:string};if(!r.ok||!data.url)throw new Error(data.error||'Billing portal unavailable.');window.location.href=data.url;}catch(cause){setError(cause instanceof Error?cause.message:'Billing portal unavailable.');setBillingBusy(false);}}
 
   function newChat() {
+    sessionRevision.current++;
+    setBusy(false);
     setFeedbackDraft(null);
     setFeedbackError(null);
     hasSentRef.current = false;
@@ -734,6 +749,7 @@ export default function IntentClient({
 
   function switchModel(next: 'fast' | 'medium' | 'enhanced') {
     if (busy || next === model || !availableModes.includes(next)) return;
+    sessionRevision.current++;
     setFeedbackDraft(null);
     setFeedbackError(null);
     hasSentRef.current = false;
@@ -748,11 +764,13 @@ export default function IntentClient({
 
   async function openConversation(conversation: PersistedConversation) {
     if (!accountUserId || busy) return;
+    const revision = ++sessionRevision.current;
     setFeedbackDraft(null);
     setFeedbackError(null);
     setHistoryError('');
     try {
       const storedMessages = await loadMessages(accessToken!, accountUserId, conversation.id);
+      if (revision !== sessionRevision.current) return;
       setActiveConversationId(conversation.id);
       setModel(conversation.model);
       setSessionId(conversation.inference_session_id);
@@ -771,6 +789,7 @@ export default function IntentClient({
       setImageAttachment(null);
       setError('');
     } catch (cause) {
+      if (revision !== sessionRevision.current) return;
       setHistoryError(cause instanceof Error ? cause.message : 'Conversation could not be loaded.');
     }
   }
@@ -781,6 +800,7 @@ export default function IntentClient({
     const confirmed = window.confirm(`Delete “${conversation.title}” and its saved messages?`);
     if (!confirmed) return;
 
+    const revision = ++sessionRevision.current;
     setDeletingConversationId(conversation.id);
     setHistoryError('');
 
@@ -788,7 +808,7 @@ export default function IntentClient({
       await deleteConversation(accessToken!, accountUserId, conversation.id);
       setConversations((current) => current.filter((entry) => entry.id !== conversation.id));
 
-      if (activeConversationId === conversation.id) {
+      if (revision === sessionRevision.current && activeConversationId === conversation.id) {
         hasSentRef.current = false;
         setActiveConversationId(null);
         setTurns([]);
