@@ -72,7 +72,9 @@ snapshots without a count show it as unknown. Saving cannot recover lost entries
 
 **Open A** and **Compare B** show read-only snapshots without replacing local
 work. Pick a recorded entry in each. Matching kinds and evidence labels allow
-field comparisons. Download JSON for complete arrays. SHA-256 covers the
+field comparisons. Arrays show the first changed value at a zero-based index
+and both lengths if different. Absent means that side ended before the index.
+Download JSON for complete arrays. SHA-256 covers the
 exact UTF-8 JSON (including names) and does not authenticate the source.
 Successful saves are immutable, individually deletable and scoped to the
 current account. The limit is 40 snapshots of 2,000,000 bytes each per
