@@ -380,3 +380,15 @@ test('ledger imports distinguish encoding, JSON syntax and changed content witho
   const tooLarge = {size:2000001, arrayBuffer:() => assert.fail('oversized file read')};
   await assert.rejects(ledger.checkLedgerFile(tooLarge), /2 MB/);
 });
+
+test('Blank sensor and units aliases use the same series as omitted labels',()=>{
+ const {parseInstrumentText,instrumentSeries,instrumentStatistics}=harness().load('lib/virtual-lab-instruments');
+ const csv='value,sensor,units\n1,,\n3, , \n5,A,V';
+ const jsonl=[{value:1},{value:3,sensor:' ',units:''},{value:5,sensor:'A',units:'V'}].map(row=>JSON.stringify(row)).join('\n');
+ for(const [file,input] of [['probe.csv',csv],['probe.jsonl',jsonl]]){
+  const result=parseInstrumentText(input,file);
+  assert.deepEqual(Array.from(result.channels),['default','A']);
+  assert.deepEqual(Array.from(result.units),['unspecified','V']);
+  assert.deepEqual(Array.from(instrumentSeries(result.readings),group=>instrumentStatistics(group).mean),[2,5]);
+ }
+});
