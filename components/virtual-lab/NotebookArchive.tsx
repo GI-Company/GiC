@@ -137,8 +137,8 @@ export default function NotebookArchive({token,entries,omitted,instrument,fileHa
   }
   function save() {
     void perform(async store=>{
-      const data=await encodeSnapshot(project,title,entries,include && attachable && instrument
-        ? {sourceHash:fileHash, readings:instrument.readings, rejected:instrument.rejected} : undefined, omitted);
+      const data=await encodeSnapshot(project,title,entries,{omitted, dataset:include && attachable && instrument
+        ? {sourceHash:fileHash, readings:instrument.readings, rejected:instrument.rejected} : undefined});
       const {snapshot: saved, existingHistory} = await store.save(data, availableSlot(rows ?? []));
       return ()=>{
         setRows(existingHistory ?? [saved, ...(rows ?? [])]);

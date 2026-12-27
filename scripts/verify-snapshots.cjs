@@ -15,14 +15,14 @@ test('local readings are opt-in, bound to a recorded import, and verified on reo
   assert.equal(local.project,'Project');
   assert.equal(JSON.parse(local.body).dataset,undefined);
   assert.equal(local.sha256,createHash('sha256').update(local.body).digest('hex'));
-  const saved=await encodeSnapshot('Project','Trial',events,data);
+  const saved=await encodeSnapshot('Project','Trial',events,{dataset:data});
   const copy=await decodeSnapshot(saved);
   assert.equal(copy.dataset.readings[0].value,2);
   assert.equal(copy.events[1].payload.text,'Trial µ');
-  await assert.rejects(encodeSnapshot('Project','Trial',events.slice(1),data),/invalid/);
+  await assert.rejects(encodeSnapshot('Project','Trial',events.slice(1),{dataset:data}),/invalid/);
   await assert.rejects(decodeSnapshot({...saved,body:saved.body+' '}),/checksum/);
   await assert.rejects(decodeSnapshot({...saved,title:'Other'}),/invalid/);
-  await assert.rejects(encodeSnapshot('Project','Trial',[],data),/invalid/);
+  await assert.rejects(encodeSnapshot('Project','Trial',[],{dataset:data}),/invalid/);
   await assert.rejects(encodeSnapshot('Project','Trial',[{...events[0],summary:'µ'.repeat(1000000)}]),/2 MB/);
 });
 test('slots fill gaps and never overwrite, even at capacity',()=>{
@@ -123,20 +123,20 @@ test('snapshots preserve sample order without inventing timestamps', async () =>
     ['{"value":1}\n{"value":2,"time":0}', 'mixed.jsonl'],
   ]) {
     const {readings, rejected} = parseInstrumentText(text, name);
-    const saved = await encodeSnapshot('Project', 'Trial', events, {readings, rejected, sourceHash});
+    const saved = await encodeSnapshot('Project', 'Trial', events, {dataset:{readings, rejected, sourceHash}});
     const copy = await decodeSnapshot(saved);
     assert.deepEqual(Array.from(copy.dataset.readings, r => [r.index, r.time, r.value]),
       [[0, null, 1], [1, 0, 2]]);
   }
   for (const time of [undefined, '0', false, NaN, Infinity]) {
     const readings = [{...data.readings[0], time}];
-    await assert.rejects(encodeSnapshot('Project', 'Trial', events, {...data, readings}), /invalid/);
+    await assert.rejects(encodeSnapshot('Project', 'Trial', events, {dataset:{...data, readings}}), /invalid/);
   }
 });
 
 test('full snapshots retain an integrity-checked omission count without guessing for older saves', async () => {
   const retained = Array.from({length:200}, (_, i) => ({...events[1], id:String(i)}));
-  const saved = await encodeSnapshot('Project','Trial',retained,undefined,3);
+  const saved = await encodeSnapshot('Project','Trial',retained,{omitted:3});
   assert.equal(JSON.parse(saved.body).omitted, 3);
   assert.equal((await decodeSnapshot(saved)).omitted, 3);
   const full = await encodeSnapshot('Project','Trial',retained);
@@ -153,5 +153,5 @@ test('full snapshots retain an integrity-checked omission count without guessing
   for (const omitted of [-1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1]) {
     await assert.rejects(decodeSnapshot(row({...legacy, omitted})), /invalid/);
   }
-  await assert.rejects(encodeSnapshot('Project','Trial',events,undefined,1), /invalid/);
+  await assert.rejects(encodeSnapshot('Project','Trial',events,{omitted:1}), /invalid/);
 });

@@ -45,7 +45,7 @@ function checkContents(data: { format: string; events: NotebookEntry[]; dataset?
       && typeof r.channel === 'string' && typeof r.unit === 'string'))) throw new Error(invalid);
 }
 
-export async function encodeSnapshot(project: string, title: string, events: NotebookEntry[], dataset?: Dataset, omitted = 0) {
+export async function encodeSnapshot(project: string, title: string, events: NotebookEntry[], { dataset, omitted = 0 }: { dataset?: Dataset; omitted?: number } = {}) {
   if (!project.trim() || !title.trim() || project.trim().length > 80 || title.trim().length > 100)
     throw new Error('Enter a project name and a snapshot title.');
   // Preserve the exact v1 bytes for short notebooks. A full legacy copy has no known count.

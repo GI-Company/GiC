@@ -1,5 +1,6 @@
 
 'use client';
+import { snapshotEntryLimit as notebookLimit } from '@/lib/virtual-lab-snapshots';
 import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSettings } from '@/lib/lab-sharing';
@@ -15,7 +16,7 @@ const NotebookArchive=dynamic(()=>import('./NotebookArchive'));
 const EvidenceLedgerPanel=dynamic(()=>import('./EvidenceLedgerPanel'));
 export type CockpitTab='simulation'|'structure'|'rhodopsin'|'mass'|'instrument'|'optics'|'notebook';
 type Tab = CockpitTab;
-const notebookLimit = 200;
+
 type Event={id:string;kind:string;state:'SIMULATED'|'UNKNOWN'|'INFERRED';summary:string;time:string;payload:unknown};
 const tabs:Array<{id:Tab;label:string;subtitle:string}>=[
  {id:'structure',label:'Multi-scale world',subtitle:'Tissue → cell → protein'},
