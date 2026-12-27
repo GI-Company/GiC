@@ -516,13 +516,13 @@ test('INTENT delivers counted responses even when upgrade preferences are blocke
     const ignore = () => {};
     const send = vm.runInNewContext(handler + '\nsend', {
       ...notice, message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
-      imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
+      imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free',limit:10},
       workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
       fetch:async () => response, intentSender:{post:async () => ({response, data:await response.json()})},
       crypto, localStorage:{getItem:denied}, trackConversion:ignore, setMessage:ignore,
       setBusy:ignore, setImageAttachment:ignore, setSessionId:ignore, setUpgradeNotice:ignore,
       setTurns:update => { turns = update(turns); }, setError:value => { error = value; },
-      setQuotaRemaining:value => { remaining = value; },
+      setReportedLimit:ignore, setQuotaRemaining:value => { remaining = value; },
     });
     await send({preventDefault:ignore});
     assert.equal(error, '');
