@@ -84,7 +84,7 @@ function Comparison({a,b}:{a:View;b:View}) {
         <th className="p-2 font-medium">{d.field}</th><td className="p-2">{d.before}</td><td className="bg-blue-50 p-2">{d.after}</td>
       </tr>)}</tbody>
     </table>
-    <p className="mt-2 text-xs text-slate-600">Up to 50 differences. Arrays show lengths or the first changed index, starting at zero. Attached readings are separate from entry comparisons.</p>
+    <p className="mt-2 text-xs text-slate-600">{changes.length > 50 ? 'Showing the first 50 differences. ' : ''}Arrays show the first changed index, starting at zero, and both lengths if they differ. Attached readings are separate from entry comparisons.</p>
   </div>;
 }
 

@@ -155,3 +155,17 @@ test('full snapshots retain an integrity-checked omission count without guessing
   }
   await assert.rejects(encodeSnapshot('Project','Trial',events,{omitted:1}), /invalid/);
 });
+
+test('unequal arrays distinguish a changed reading from a longer matching series', () => {
+  const [changed] = differences({peaks:[1,2]}, {peaks:[1,4,5]});
+  assert.equal(changed.field, 'peaks[1] (first change)');
+  assert.equal(changed.before, '2 (length 2)');
+  assert.equal(changed.after, '4 (length 3)');
+  const [added] = differences([{a:1,b:2}], [{b:2,a:1},null]);
+  assert.equal(added.field, '[1] (first change)');
+  assert.equal(added.before, 'Absent (length 1)');
+  assert.equal(added.after, 'null (length 2)');
+  const [removed] = differences([0], []);
+  assert.equal(removed.before, '0 (length 1)');
+  assert.equal(removed.after, 'Absent (length 0)');
+});

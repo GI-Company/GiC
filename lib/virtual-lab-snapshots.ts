@@ -97,11 +97,16 @@ export function differences(a: unknown, b: unknown) {
       }
       return;
     }
-    if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) {
-      const index = x.findIndex((value, i) => !equal(value, y[i]));
-      if (index >= 0) {
-        result.push({field: path + '[' + index + '] (first change)', before: JSON.stringify(x[index]) ?? 'Absent', after: JSON.stringify(y[index]) ?? 'Absent'});
-      }
+    if (Array.isArray(x) && Array.isArray(y)) {
+      const shared = Math.min(x.length, y.length);
+      let index = 0;
+      while (index < shared && equal(x[index], y[index])) index++;
+      if (index === shared && x.length === y.length) return;
+      const describe = (values: unknown[]) => {
+        const value = index < values.length ? JSON.stringify(values[index]) : 'Absent';
+        return x.length === y.length ? value : value + ' (length ' + values.length + ')';
+      };
+      result.push({field: path + '[' + index + '] (first change)', before: describe(x), after: describe(y)});
       return;
     }
     if (!equal(x, y)) result.push({field: path || 'Value', before: display(x), after: display(y)});
