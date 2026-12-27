@@ -13,6 +13,14 @@ def check(browser, width, height):
     context.route('**/*', lambda route: route.continue_() if (
         route.request.method == 'GET' and route.request.url.startswith(ORIGIN + '/')
     ) else route.abort())
+    def availability(route):
+        if route.request.method == 'GET':
+            route.fulfill(json={'models': ['fast']})
+        else:
+            route.fulfill(json={'answer': 'Local response', 'mode': 'fast', 'session_id': 'fixture'},
+                          headers={'X-RateLimit-Remaining': '2'})
+
+    context.route(ORIGIN + '/api/intent', availability)
     page = context.new_page()
     page.goto(ORIGIN + '/intent')
     composer = page.get_by_placeholder('Message LooseMouth…')
@@ -30,6 +38,7 @@ def check(browser, width, height):
     opener.press('Enter')
     expect(close).to_be_focused()
     expect(menu).to_be_visible()
+    expect(menu.get_by_text('5 / hour', exact=True)).to_be_visible()
     # Covered controls must be inert, even to programmatic focus.
     composer.focus()
     expect(close).to_be_focused()
@@ -61,12 +70,21 @@ def check(browser, width, height):
     expect(menu).to_be_hidden()
     expect(page.get_by_role('complementary', name='Workspace sidebar')).to_be_visible()
     expect(page.get_by_role('heading', name='LooseMouth', exact=True, level=1)).to_be_focused()
+    sidebar = page.get_by_role('complementary', name='Workspace sidebar')
+    expect(sidebar.get_by_text('Balance unknown', exact=True)).to_be_visible()
+    expect(sidebar.get_by_role('meter')).to_have_count(0)
     composer.focus()
     expect(composer).to_be_focused()
     page.set_viewport_size(mobile)
     expect(opener).to_be_visible()
     expect(menu).to_be_hidden()
     expect(composer).to_have_value('unsent draft')
+    page.get_by_role('button', name='Send message').click()
+    expect(page.get_by_text('Local response', exact=True)).to_be_visible()
+    opener.tap()
+    expect(menu.get_by_text('2 / 5 left', exact=True)).to_be_visible()
+    page.set_viewport_size({'width': 1024, 'height': 768})
+    expect(sidebar.get_by_role('meter')).to_have_attribute('aria-valuenow', '2')
     context.close()
     print(f'Passed keyboard, touch, desktop resize and draft checks at {width} × {height}')
 

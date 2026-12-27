@@ -178,7 +178,7 @@ export default function IntentClient({
   const [enhancedMaxTokens] = useState(1200);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [quotaRemaining, setQuotaRemaining] = useState<number | null>(accessToken?10:5);
+  const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
   const [billing,setBilling]=useState<BillingStatus>({authenticated:Boolean(accessToken),tier:'free',limit:accessToken?10:5,workbench:'none'});
   const [billingReady, setBillingReady] = useState(!accessToken);
   const [privacyReady, setPrivacyReady] = useState(!accountUserId);
@@ -1024,20 +1024,28 @@ export default function IntentClient({
               <div className="mt-3 rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex items-end justify-between">
                   <div>
-                    <p className="text-2xl font-semibold text-slate-950">{quotaRemaining ?? '—'}</p>
-                    <p className="text-xs text-slate-500">requests remaining</p>
+                    {quotaRemaining === null ? (
+                      <p className="text-sm font-medium text-slate-700">Balance unknown</p>
+                    ) : (
+                      <>
+                        <p className="text-2xl font-semibold text-slate-950">{quotaRemaining}</p>
+                        <p className="text-xs text-slate-500">requests remaining</p>
+                      </>
+                    )}
                   </div>
                   <Gauge className="h-5 w-5 text-blue-700" />
                 </div>
-                <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-blue-600 transition-all"
-                    style={{ width: `${Math.max(0, Math.min(100, ((quotaRemaining ?? billing.limit) / billing.limit) * 100))}%` }}
-                  />
-                </div>
-                <p className="mt-3 text-[11px] text-slate-500">
+                {quotaRemaining !== null && billingReady && (
+                  <div role="meter" aria-label="Requests remaining" aria-valuemin={0}
+                    aria-valuemax={billing.limit} aria-valuenow={quotaRemaining}
+                    className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-blue-600 transition-all"
+                      style={{ width: `${Math.max(0, Math.min(100, quotaRemaining / billing.limit * 100))}%` }} />
+                  </div>
+                )}
+                {billingReady && <p className="mt-3 text-[11px] text-slate-500">
                   {billing.limit} requests / hour{resetLabel ? ` · resets around ${resetLabel}` : ''}
-                </p>
+                </p>}
               </div>
             </div>
 
@@ -1286,7 +1294,9 @@ export default function IntentClient({
 
                 <div className="mt-6 flex items-center justify-between">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Recent sessions</p>
-                  <span className="text-[10px] text-slate-500">{quotaRemaining ?? '—'} / {billing.limit} left</span>
+                  {billingReady && <span className="text-[10px] text-slate-500">
+                    {quotaRemaining === null ? `${billing.limit} / hour` : `${quotaRemaining} / ${billing.limit} left`}
+                  </span>}
                 </div>
 
                 <div className="mt-2 space-y-1">
