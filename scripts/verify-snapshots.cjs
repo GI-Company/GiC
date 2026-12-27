@@ -115,3 +115,21 @@ test('comparison ignores JSON key order inside arrays and deep objects', () => {
   }
   assert.equal(differences(nestedA, nestedB).length, 0);
 });
+
+test('snapshots preserve sample order without inventing timestamps', async () => {
+  const {parseInstrumentText} = load('lib/virtual-lab-instruments.ts');
+  for (const [text, name] of [
+    ['value,time\n1,\n2,0', 'mixed.csv'],
+    ['{"value":1}\n{"value":2,"time":0}', 'mixed.jsonl'],
+  ]) {
+    const {readings, rejected} = parseInstrumentText(text, name);
+    const saved = await encodeSnapshot('Project', 'Trial', events, {readings, rejected, sourceHash});
+    const copy = await decodeSnapshot(saved);
+    assert.deepEqual(Array.from(copy.dataset.readings, r => [r.index, r.time, r.value]),
+      [[0, null, 1], [1, 0, 2]]);
+  }
+  for (const time of [undefined, '0', false, NaN, Infinity]) {
+    const readings = [{...data.readings[0], time}];
+    await assert.rejects(encodeSnapshot('Project', 'Trial', events, {...data, readings}), /invalid/);
+  }
+});

@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 
-function harness(storage = new Map()) {
+function harness(storage = new Map(), clock = Date) {
   const events = [];
   const handlers = new Map();
   const cache = new Map();
@@ -25,7 +25,7 @@ function harness(storage = new Map()) {
     const exports = {}; cache.set(file, exports);
     const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     vm.runInNewContext(source, {
-      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date, Event, AbortSignal,
+      exports, require: h.load, window: h.window, process: { env: {} }, URL, Date: clock, Event, AbortSignal,
       localStorage: { getItem: k => storage.get(k) || null, setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
       fetch: (...args) => h.fetch(...args),
     }, { filename: file });
@@ -427,4 +427,125 @@ test('a restored workspace refreshes expired credentials immediately and respect
     if (signOut) assert.equal(result, null);
     else assert.equal(result.access_token, 'fresh');
   }
+});
+
+function intentHandler(name) {
+  const source = fs.readFileSync(path.join(root, 'components/intent/IntentClient.tsx'), 'utf8');
+  const file = ts.createSourceFile('IntentClient.tsx', source, ts.ScriptTarget.Latest, true);
+  function find(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) return node;
+    return ts.forEachChild(node, find);
+  }
+  return ts.transpileModule(find(file).getText(file), {
+    compilerOptions: {target: ts.ScriptTarget.ES2022},
+  }).outputText;
+}
+
+function sessionHarness() {
+  const ignore = () => {};
+  let finish;
+  const reply = new Promise(resolve => { finish = resolve; });
+  const state = {
+    message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
+    imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
+    workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
+    fetch:() => reply, intentSender:{reset:ignore, post:async () => {
+      const response = await reply;
+      return {response, data:await response.json()};
+    }},
+    crypto, trackConversion:ignore, setMessage:ignore, setImageAttachment:ignore,
+    setBusy:value => { state.busy = value; },
+    setSessionId:value => { state.sessionId = value; },
+    setTurns:update => { state.turns = typeof update === 'function' ? update(state.turns) : update; },
+    setError:ignore, setFeedbackDraft:ignore, setFeedbackError:ignore,
+    setActiveConversationId:ignore, textareaRef:{current:null},
+  };
+  const handlers = vm.runInNewContext(
+    ['send', 'newChat', 'openConversation'].map(intentHandler).join('\n') +
+    '\n({send, newChat, openConversation})', state);
+  return {state, finish, submit: () => handlers.send({preventDefault:ignore}), ...handlers};
+}
+
+test('New session detaches late INTENT replies and errors without blocking a newer request', async () => {
+  for (const status of [200, 503]) {
+    const {state, submit, newChat, finish} = sessionHarness();
+    const pending = submit();
+    assert.equal(state.busy, true);
+    newChat();
+    assert.equal(state.busy, false);
+    state.message = 'Next';
+    state.fetch = () => new Promise(() => {});
+    state.intentSender.post = state.fetch;
+    state.setError = error => { state.error = error; };
+    void submit();
+    finish(Response.json({answer:'Old reply', session_id:'original'}, {status}));
+    await pending;
+    assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Next']);
+    assert.equal(state.busy, true);
+    assert.equal(state.error, '');
+    assert.equal(state.sessionId, null);
+  }
+});
+
+test('a pending history load cannot take over a new submission', async () => {
+  const {state, submit, openConversation, finish} = sessionHarness();
+  state.accountUserId = 'fixture';
+  state.setHistoryError = error => { state.historyError = error; };
+  state.loadMessages = async () => [{role:'user', content:'Old chat'}];
+  state.setModel = () => {};
+  const loading = openConversation({id:'old', inference_session_id:'old'});
+  const pending = submit();
+  await loading;
+  assert.equal(state.historyError, '');
+  assert.equal(state.sessionId, null);
+  assert.deepEqual(Array.from(state.turns, turn => turn.text), ['Hello']);
+  finish(Response.json({error:'Unavailable'}, {status:503}));
+  await pending;
+  assert.equal(state.busy, false);
+});
+
+test('INTENT delivers counted responses even when upgrade preferences are blocked', async () => {
+  const handler = intentHandler('send');
+  const denied = () => { throw new Error('Storage denied'); };
+  const notice = harness({get: denied, set: denied}).load('lib/intent-upgrade-notice');
+  for (const count of [1, 5, 6]) {
+    let turns = [], remaining, error;
+    const response = Response.json({answer:'Delivered', session_id:'session'}, {
+      headers: {'X-RateLimit-Remaining': String(count)},
+    });
+    const ignore = () => {};
+    const send = vm.runInNewContext(handler + '\nsend', {
+      ...notice, message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
+      imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns, accessToken:'fixture', billing:{tier:'free'},
+      workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
+      fetch:async () => response, intentSender:{post:async () => ({response, data:await response.json()})},
+      crypto, localStorage:{getItem:denied}, trackConversion:ignore, setMessage:ignore,
+      setBusy:ignore, setImageAttachment:ignore, setSessionId:ignore, setUpgradeNotice:ignore,
+      setTurns:update => { turns = update(turns); }, setError:value => { error = value; },
+      setQuotaRemaining:value => { remaining = value; },
+    });
+    await send({preventDefault:ignore});
+    assert.equal(error, '');
+    assert.equal(remaining, count);
+    assert.equal(turns.at(-1)?.role, 'assistant');
+    assert.equal(turns.at(-1)?.text, 'Delivered');
+  }
+  assert.doesNotThrow(() => notice.rememberUpgradeDismissal());
+});
+
+test('upgrade dismissal survives a failed write in memory and expires after three days on disk', () => {
+  const full = harness({get: () => null, set: () => { throw new Error('Full'); }}).load('lib/intent-upgrade-notice');
+  assert.equal(full.shouldShowUpgradeNotice(), true);
+  full.rememberUpgradeDismissal();
+  assert.equal(full.shouldShowUpgradeNotice(), false);
+
+  const storage = new Map();
+  let now = Date.UTC(2026, 11, 26);
+  const reload = () => harness(storage, {now: () => now}).load('lib/intent-upgrade-notice');
+  reload().rememberUpgradeDismissal();
+  assert.equal(reload().shouldShowUpgradeNotice(), false);
+  now += 3 * 86400000 - 1;
+  assert.equal(reload().shouldShowUpgradeNotice(), false);
+  now += 2;
+  assert.equal(reload().shouldShowUpgradeNotice(), true);
 });

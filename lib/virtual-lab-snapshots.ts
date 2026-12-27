@@ -38,7 +38,7 @@ function checkContents(data: { format: string; events: NotebookEntry[]; dataset?
   const d = data.dataset;
   if (d !== undefined && (!d || !matchesImport(data.events, d.sourceHash) || !Array.isArray(d.readings)
     || !d.readings.length || d.readings.length > 12000 || !Number.isInteger(d.rejected) || d.rejected < 0
-    || !d.readings.every((r,i) => r?.index === i && Number.isFinite(r.time) && Number.isFinite(r.value)
+    || !d.readings.every((r,i) => r?.index === i && (r.time === null || Number.isFinite(r.time)) && Number.isFinite(r.value)
       && typeof r.channel === 'string' && typeof r.unit === 'string'))) throw new Error(invalid);
 }
 

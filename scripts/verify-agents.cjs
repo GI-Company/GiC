@@ -7,7 +7,7 @@ function harness(){
   const file=path.join(root,name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file);
   const exports={};cache.set(file,exports);
   const source=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:h.load,process:{env:{SUPABASE_SECRET_KEY:'test-secret',GEMINI_API_KEY:'test-key'}},URL,AbortSignal,TextEncoder,crypto:webcrypto,fetch:(...args)=>h.fetch(...args)}, {filename:file});return exports;
+  vm.runInNewContext(source,{exports,require:h.load,process:{env:{SUPABASE_SECRET_KEY:'test-secret',GEMINI_API_KEY:'test-key'}},URL,AbortSignal,TextEncoder,TextDecoder,crypto:webcrypto,fetch:(...args)=>h.fetch(...args)}, {filename:file});return exports;
  };return h;
 }
 const reply=message=>({ok:true,json:async()=>({choices:[{message}]})});
@@ -262,7 +262,7 @@ test('Instrument imports distinguish missing times from malformed times',()=>{
  for(const [file,input] of [['probe.csv',csv],['probe.jsonl',jsonl]]){
   const result=parseInstrumentText(input,file);
   assert.equal(result.rejected,2);
-  assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.index]),[[3,0,0],[4,1,1],[5,-0.25,2]]);
+  assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time,r.index]),[[3,0,0],[4,null,1],[5,-0.25,2]]);
  }
  assert.throws(()=>parseInstrumentText('value,t\n1,NaN','probe.csv'),/finite numeric times/);
 });
@@ -275,8 +275,24 @@ test('Instrument JSONL preserves sparse aliases and rejects competing or structu
   {value:'2',channel:'A',unit:'V',metadata:{source:'probe'}}];
  const result=parseInstrumentText(rows.map(row=>JSON.stringify(row)).join('\n'),'probe.jsonl');
  assert.equal(result.rejected,6);
- assert.deepEqual(Array.from(result.readings,r=>[r.index,r.value,r.time,r.channel,r.unit]),[[0,0,0,'0','mV'],[1,2,1,'A','V']]);
+ assert.deepEqual(Array.from(result.readings,r=>[r.index,r.value,r.time,r.channel,r.unit]),[[0,0,0,'0','mV'],[1,2,null,'A','V']]);
  assert.throws(()=>parseInstrumentText('{"value":0,"signal":2}','probe.jsonl'),/one measurement/);
+});
+
+test('Instrument JSONL rejects repeated reading fields before using the last value',()=>{
+ const {parseInstrumentText}=harness().load('lib/virtual-lab-instruments');
+ const ambiguous=[
+  '{"value":0,"value":998}',
+  '{"value":1,"t":1,"t":null}',
+  '{"value":2,"sensor":"A","sensor":"B"}',
+  '{"value":3,"units":"V","units":"mV"}',
+  '{"signal":4,"metadata":[{"signal":8}],"sign\\u0061l" : 5}',
+ ];
+ const valid=JSON.stringify({value:0,note:'"} , "value":99',metadata:[{value:12},{value:13}]});
+ const result=parseInstrumentText([...ambiguous,valid,'{"note":1,"note":2,"value":6}'].join('\n'),'probe.jsonl');
+ assert.equal(result.rejected,ambiguous.length);
+ assert.deepEqual(Array.from(result.readings,r=>[r.value,r.time]),[[0,null],[6,null]]);
+ assert.throws(()=>parseInstrumentText(ambiguous[0],'probe.jsonl'),/Duplicate JSONL/);
 });
 
 test('Instrument row limit excludes only the CSV header',()=>{
@@ -341,4 +357,38 @@ test('Distinct instrument labels with long shared prefixes remain separate',()=>
  assert.equal(instrumentSeries(data.readings).length,3);
  assert.equal(data.channels[1],channel+'B');
  assert.equal(data.units[1],unit+'B');
+});
+
+test('ledger imports distinguish encoding, JSON syntax and changed content without echoing input', async () => {
+  const ledger = harness().load('lib/virtual-lab-ledger');
+  const bundle = await ledger.createEvidenceLedger([{note:'sensor µ'}]);
+  const json = JSON.stringify(bundle);
+  for (const prefix of ['', '\uFEFF']) {
+    const checked = await ledger.checkLedgerFile(new Blob([prefix, json]));
+    assert.equal(checked.result.valid, true);
+    assert.equal(checked.bundle.root, bundle.root);
+  }
+  await assert.rejects(ledger.checkLedgerFile(new Blob([Buffer.from(json, 'latin1')])), /UTF-8/);
+  await assert.rejects(ledger.checkLedgerFile(new Blob(['private-lab-note'])), error => {
+    assert.match(error.message, /JSON/);
+    assert.doesNotMatch(error.message, /private-lab-note/);
+    return true;
+  });
+  const changed = await ledger.checkLedgerFile(new Blob([json.replace('sensor', 'probe')]));
+  assert.equal(changed.result.code, 'HASH_MISMATCH');
+  assert.equal(changed.bundle, null);
+  const tooLarge = {size:2000001, arrayBuffer:() => assert.fail('oversized file read')};
+  await assert.rejects(ledger.checkLedgerFile(tooLarge), /2 MB/);
+});
+
+test('Blank sensor and units aliases use the same series as omitted labels',()=>{
+ const {parseInstrumentText,instrumentSeries,instrumentStatistics}=harness().load('lib/virtual-lab-instruments');
+ const csv='value,sensor,units\n1,,\n3, , \n5,A,V';
+ const jsonl=[{value:1},{value:3,sensor:' ',units:''},{value:5,sensor:'A',units:'V'}].map(row=>JSON.stringify(row)).join('\n');
+ for(const [file,input] of [['probe.csv',csv],['probe.jsonl',jsonl]]){
+  const result=parseInstrumentText(input,file);
+  assert.deepEqual(Array.from(result.channels),['default','A']);
+  assert.deepEqual(Array.from(result.units),['unspecified','V']);
+  assert.deepEqual(Array.from(instrumentSeries(result.readings),group=>instrumentStatistics(group).mean),[2,5]);
+ }
 });

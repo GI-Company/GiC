@@ -8,7 +8,7 @@ function harness({token='hf_test_private',allowed=true,configured=true}={}) {
     const file=path.join(root,name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file);
     const exports={};cache.set(file,exports);
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
-      {exports,require:h.load,process:{env:{HF_TOKEN:token}},URL,AbortSignal,AbortController,TextEncoder,TextDecoder,ReadableStream,Response,setTimeout,clearTimeout,fetch:(...args)=>{h.calls.push(args);return h.fetch(...args);}}, {filename:file});return exports;
+      {exports,require:h.load,process:{env:{HF_TOKEN:token}},URL,AbortSignal,AbortController,TextEncoder,TextDecoder,ReadableStream,Response,setTimeout,clearTimeout,console:{warn:(...args)=>(h.warnings??=[]).push(args)},fetch:(...args)=>{h.calls.push(args);return h.fetch(...args);}}, {filename:file});return exports;
   };return h;
 }
 const {NextRequest}=require('next/server');
@@ -43,6 +43,32 @@ test('coalescing valid research updates does not truncate the final answer', asy
     assert.equal(events.at(-1).done, true);
     assert.equal(events.at(-1).text, 'research result '.repeat(128));
   }
+});
+
+test('malformed upstream UTF-8 never becomes an exportable INTENT answer', async () => {
+  for (const event of ['complete', 'generating']) {
+    const h = harness();
+    upstream(h, [
+      `event: ${event}\ndata: ["private partial `,
+      Uint8Array.of(0xe2), Uint8Array.of(0xff), '"]\n\n',
+      'event: complete\ndata: ["later answer"]\n\n',
+    ]);
+    const result = await h.load('app/api/intent/mini/route').POST(req());
+    const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(h.warnings, [['[intent-mini] Invalid UTF-8 in Hugging Face inference stream.']]);
+    assert.deepEqual(frames, [
+      {status: 'queued'},
+      {error: 'Hugging Face inference is temporarily unavailable. Please try again shortly.'},
+    ]);
+  }
+});
+
+test('valid UTF-8 encoding of a literal replacement character remains valid output', async () => {
+  const h = harness();
+  upstream(h, ['event: complete\ndata: ["literal \uFFFD"]\n\n']);
+  const result = await h.load('app/api/intent/mini/route').POST(req());
+  const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(frames.at(-1), {text: 'literal \uFFFD', done: true});
 });
 
 test('stream limits cover multiline separators and unterminated lines across reads', async () => {
@@ -85,4 +111,22 @@ test('truncated or malformed upstream streams surface errors instead of successf
 test('disconnect aborts the upstream fetch',async()=>{
   const h=harness();let signal;h.fetch=async(_url,init)=>{signal=init.signal;return init.method==='POST'?Response.json({event_id:'abc'}):new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('event: heartbeat\ndata: null\n\n'));},cancel(){}}));};
   const r=await h.load('app/api/intent/mini/route').POST(req());await r.body.cancel();assert.equal(signal.aborted,true);
+});
+
+test('INTENT Mini delivers a completed answer with CR-only SSE boundaries', async () => {
+  const h = harness();
+  upstream(h, ['event: generating\rdata: ["a"]\r\r', 'event: complete\rdata: ["ab"]\r', '\r']);
+  const result = await h.load('app/api/intent/mini/route').POST(req());
+  const frames = (await result.text()).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(frames.at(-1), {text: 'ab', done: true});
+});
+
+test('SSE line limit excludes delimiters even for split CRLF', async () => {
+  const {gradioEvents} = harness().load('lib/intent-hf-stream');
+  const line = 'data: ' + 'x'.repeat(99_994);
+  const body = stream([line + '\r', '', '\n\r\n']);
+  const events = [];
+  for await (const event of gradioEvents(body)) events.push(event);
+  assert.deepEqual(events.map(event => event.data.length), [99_994]);
+  await assert.rejects(gradioEvents(stream([line + 'x\r\r'])).next(), /Oversized/);
 });
