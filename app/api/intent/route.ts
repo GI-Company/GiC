@@ -190,6 +190,16 @@ export async function POST(request: NextRequest) {
   const quota = await consumeQuota(actor, quotaLimit, quotaWindow, requestId ?? undefined);
   if (!quota) return error(QUOTA_UNAVAILABLE, 503);
   if (quota.duplicate) return error('This request already counted toward your limit. Edit the message to start a new request.', 409);
+
+  // A provider error still spends the confirmed claim. A replay or an
+  // unavailable quota service above cannot establish the current balance.
+  const withQuota = (response: NextResponse) => {
+    response.headers.set('X-RateLimit-Limit', String(quotaLimit));
+    response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
+    if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
+    return response;
+  };
+
   if (!quota.allowed) {
     const response = error(
       authenticated
@@ -198,21 +208,15 @@ export async function POST(request: NextRequest) {
       429,
       { auth_required: !authenticated },
     );
-    response.headers.set('X-RateLimit-Limit', String(quotaLimit));
-    response.headers.set('X-RateLimit-Remaining', '0');
-    if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
-    return response;
+    return withQuota(response);
   }
 
   if (workspaceTier) {
     try {
       const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier: workspaceTier });
       const response = NextResponse.json({ session_id: typeof body.session_id === 'string' ? body.session_id : randomUUID(), answer: agent.answer, workspace_action: agent.action, activity: agent.activity, sources: [], warning: null, mode: 'fast', provider: 'groq' }, { headers: jsonHeaders });
-      response.headers.set('X-RateLimit-Limit', String(quotaLimit));
-      response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
-      if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
-      return response;
-    } catch { return error('Workspace agent unavailable. Your workspace is unchanged.', 502); }
+      return withQuota(response);
+    } catch { return withQuota(error('Workspace agent unavailable. Your workspace is unchanged.', 502)); }
   }
 
   const requestedMode = modeFrom(body.model ?? body.mode);
@@ -377,10 +381,7 @@ export async function POST(request: NextRequest) {
       response.headers.set('X-Intent-Agent', plan.agent);
       response.headers.set('X-Intent-Provider-Calls', String(run.calls));
       response.headers.set('X-Intent-Route', mathRoute.intent === 'math' ? 'calculator' : 'model');
-      response.headers.set('X-RateLimit-Limit', String(quotaLimit));
-      response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
-      if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
-      return response;
+      return withQuota(response);
     } catch {
       console.warn('[loosemouth:groq] inference failed', { model, searchEnabled });
       if (lastStatus === 502) lastMessage = searchEnabled ? 'Web search is temporarily unavailable. Turn off Web to use normal chat, or try again.' : 'Hosted inference is temporarily unavailable.';
@@ -389,5 +390,5 @@ export async function POST(request: NextRequest) {
 
   // The turn was claimed before contacting Groq. Forwarding a provider 4xx
   // as a client error can discard the retry key and charge a second turn.
-  return error(lastMessage, lastStatus === 429 ? 503 : 502);
+  return withQuota(error(lastMessage, lastStatus === 429 ? 503 : 502));
 }

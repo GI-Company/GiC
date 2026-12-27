@@ -494,6 +494,10 @@ test('provider rejection after a quota claim cannot spend another turn on an ide
     assert.equal(receipts.size, 1, 'quota claims for provider status ' + status);
     assert.equal(calls.length, 1);
     assert.equal(first.response.status, status === 429 ? 503 : 502);
+    assert.equal(first.response.headers.get('x-ratelimit-remaining'), '1');
+    assert.equal(first.response.headers.get('x-ratelimit-limit'), '5');
+    assert.equal(first.response.headers.get('x-ratelimit-reset'), '2030-01-01T00:00:00Z');
+    assert.equal(retry.response.headers.get('x-ratelimit-remaining'), null);
     assert.doesNotMatch(JSON.stringify(first.data), /private provider detail/);
     assert.equal(retry.response.status, 409);
   }
@@ -563,4 +567,22 @@ test('quota claims stop at the configured RPC on redirects', async t => {
   assert.equal(await consumeQuota('test-user', 8, 3600), null);
   assert.equal(await consumeQuota('test-user', 8, 3600, crypto.randomUUID()), null);
   assert.deepEqual(paths, ['/rest/v1/rpc/consume_inference_quota', '/rest/v1/rpc/consume_inference_quota_once']);
+});
+
+test('workspace provider failure reports the confirmed allowance without retrying the claim', async () => {
+  let claims = 0;
+  const {post} = harness({
+    tier:'paid',
+    replies:[new Response('Unavailable', {status:503})],
+    quotaReply:() => {
+      claims++;
+      return Response.json([{allowed:true, remaining:72, reset_at:'2030-01-01T00:00:00Z'}]);
+    },
+  });
+  const result = await post({message:'Draft a report', workspace_agent:true}, {authenticated:true});
+  assert.equal(result.status, 502);
+  assert.equal(claims, 1);
+  assert.equal(result.headers.get('x-ratelimit-remaining'), '72');
+  assert.equal(result.headers.get('x-ratelimit-limit'), '100');
+  assert.equal(result.headers.get('x-ratelimit-reset'), '2030-01-01T00:00:00Z');
 });
