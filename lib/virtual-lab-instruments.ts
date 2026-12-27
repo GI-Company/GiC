@@ -54,15 +54,20 @@ function csvHeader(fields: string[] | null) {
  return header;
 }
 
+const labelKeys = columnGroups.slice(2).flat();
+function largeLabel(value: unknown) {
+ return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) > Number.MAX_SAFE_INTEGER;
+}
+
 // JSON.parse validates the syntax but keeps only the last occurrence of a key.
 // Walk the validated source once to check top-level instrument keys only.
-function hasDuplicateReadingField(line: string, row: object) {
+function prepareJsonFields(line: string, row: Record<string, unknown>) {
  // Every key needs a colon. If the total equals the surviving key count,
  // there cannot be overwritten keys. Nested fields or text may add colons,
  // so any surplus still needs the full check.
  let remaining = Object.keys(row).length;
  for (let i = line.indexOf(':'); i !== -1 && remaining >= 0; i = line.indexOf(':', i + 1)) remaining--;
- if (remaining === 0) return false;
+ if (remaining === 0 && !labelKeys.some(key => largeLabel(row[key]))) return true;
 
  const seen = new Set<string>();
  let depth = 0;
@@ -83,11 +88,20 @@ function hasDuplicateReadingField(line: string, row: object) {
    // Decode escapes so "value" and "val\u0075e" identify the same field.
    const name: string = escaped ? JSON.parse(line.slice(start, i + 1)) : line.slice(start + 1, i);
    if (!instrumentColumns.has(name)) continue;
-   if (seen.has(name)) return true;
+   if (seen.has(name)) return false;
    seen.add(name);
+   // Large numeric identifiers may already have rounded to the same double.
+   // Preserve the validated source token for labels only, never measurements.
+   if (labelKeys.includes(name) && largeLabel(row[name])) {
+    let from = next + 1;
+    while (from < line.length && /\s/.test(line[from])) from++;
+    let end = from;
+    while (end < line.length && !/[\s,}]/.test(line[end])) end++;
+    row[name] = line.slice(from, end);
+   }
   }
  }
- return false;
+ return true;
 }
 
 function csvRow(cols:string[], header:string[]){
@@ -134,8 +148,8 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
   try{
    const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
-   if(typeof line==='string' && hasDuplicateReadingField(line, data)){duplicateField=true;rejected++;continue;}
    const row=data as Record<string,unknown>;
+   if(typeof line==='string' && !prepareJsonFields(line, row)){duplicateField=true;rejected++;continue;}
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
    const value=numeric(row,keys);
    if(value===null){rejected++;continue;}
