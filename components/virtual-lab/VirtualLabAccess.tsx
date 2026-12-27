@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkoutAccessToken, AUTH_STORAGE_KEY } from '@/lib/checkout-intent';
 import { getPreferences } from '@/lib/loosemouth-persistence';
 import { setWorkspaceAnalytics } from '@/lib/workspace-privacy';
@@ -16,6 +16,11 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
   const [state,setState] = useState<AccountState>('checking');
   const [error,setError] = useState('');
   const [attempt,setAttempt] = useState(0);
+
+  // Session checks can complete while the previous account's DOM is still mounted.
+  // Never restart capture after opening private research in this lab session.
+  const privateSession = useRef(false);
+  const markPrivate = useCallback(() => { privateSession.current = true; }, []);
 
   const [account,setAccount] = useState('');
   const [checking,setChecking] = useState(false);
@@ -64,13 +69,16 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
   useEffect(()=>{
     let active=true;
     setWorkspaceAnalytics(null);
+    function applyPreference(enabled: boolean) {
+      if (active && (!enabled || !privateSession.current)) setWorkspaceAnalytics(enabled);
+    }
     async function check() {
       try {
         const accessToken = await checkoutAccessToken();
         if (!active) return;
         if (!accessToken) {
           setToken(null); setTier('free'); setState('guest');
-          setWorkspaceAnalytics(true); return;
+          applyPreference(true); return;
         }
         const response=await fetch('/api/virtual-lab',{
           method:'GET',headers:{Authorization:'Bearer '+accessToken},cache:'no-store',
@@ -78,11 +86,11 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
         if (!active) return;
         if (response.status===401) {
           setToken(null);setTier('free');setState('guest');
-          setWorkspaceAnalytics(true);return;
+          applyPreference(true);return;
         }
         if (response.status===403) {
           setToken(null);setTier('free');setState('free');
-          setWorkspaceAnalytics(true);return;
+          applyPreference(true);return;
         }
         if (!response.ok) throw new Error('Your paid VirtualLab access could not be verified. Refresh access to retry.');
         const data=await response.json() as {authorized?:boolean;tier?:string;accountId?:string};
@@ -91,7 +99,7 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
         // used for server-side authorization or research project membership.
         try {
           const preferences=await getPreferences(accessToken,data.accountId);
-          if (active) setWorkspaceAnalytics(preferences?.data_collection_enabled===true);
+          applyPreference(preferences?.data_collection_enabled===true);
         } catch {
           if (active) setWorkspaceAnalytics(false);
         }
@@ -123,7 +131,7 @@ export default function VirtualLabAccess({privateReaderEnabled=false}:{
     Checking your GIC session and available research tools…
   </div>}
   {state!=='checking' && <div hidden={checking}>
-    <VirtualLabStudio key={token?account:'public'} tier={tier}
+    <VirtualLabStudio markPrivate={markPrivate} key={token?account:'public'} tier={tier}
       accountState={state} accessToken={token}
       privateReaderEnabled={privateReaderEnabled} accessError={error}/>
   </div>}

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   Activity, ArrowRight, Atom, BookOpenText, CheckCircle2, CircleHelp,
   ClipboardList, Database, FileChartColumn, FileSearch, FlaskConical,
@@ -59,10 +59,10 @@ const activeTools = studioModules.filter(m => cockpitSections.has(m.id));
 const isCockpit = (section: StudioSection): section is CockpitTab => cockpitSections.has(section);
 
 export default function VirtualLabStudio({
-  tier, accountState, accessToken, privateReaderEnabled, accessError,
+  tier, accountState, accessToken, privateReaderEnabled, accessError, markPrivate,
 }: {
   tier: StudioTier; accountState: AccountState; accessToken: string | null;
-  privateReaderEnabled: boolean; accessError?: string;
+  markPrivate: () => void; privateReaderEnabled: boolean; accessError?: string;
 }) {
   const [section, setSection] = useState<StudioSection>('overview');
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -70,17 +70,16 @@ export default function VirtualLabStudio({
   const paid = tier !== 'free' && accountState === 'allowed' && Boolean(accessToken);
   const role = accountState === 'allowed' ? tierNames[tier] : accountState === 'guest' ? 'Guest · Free'
     : accountState === 'free' ? 'GIC Free' : 'Free · Access unverified';
-  useEffect(() => {
-    // Research project names/metadata must not be included in behavioral analytics.
-    // Once a private view opens, remain opted out during this lab session.
-    if (section === 'notebook') setWorkspaceAnalytics(null);
-    if (section === 'projects') setWorkspaceAnalytics(false);
-  }, [section, accessToken]);
-
   const open = useCallback((sectionId: StudioSection) => {
+    // Stop recording before rendering any private content.
+    if (sectionId === 'notebook' || sectionId === 'projects') {
+      markPrivate();
+      if (sectionId === 'projects') setWorkspaceAnalytics(false);
+      else setWorkspaceAnalytics(null);
+    }
     setSection(sectionId);
     setMobileMenu(false);
-  }, []);
+  }, [markPrivate]);
   const explanation = (state: StudioAvailability) => state === 'upgrade'
     ? section === 'laboratory'
       ? 'This local protocol planner is reserved for an active VirtualLab Laboratory subscription. Existing general GIC plans still have their previously supported scientific cockpit access.'
