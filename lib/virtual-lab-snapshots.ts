@@ -8,7 +8,8 @@ export type NotebookEntry = {
 };
 export type Dataset = { sourceHash: string; readings: Reading[]; rejected: number };
 export type SnapshotMeta = { id: string; title: string; project: string; created_at: string; slot: number; sha256: string };
-export type Snapshot = SnapshotMeta & { body: string; events: NotebookEntry[]; dataset?: Dataset };
+export type Snapshot = SnapshotMeta & { body: string; events: NotebookEntry[]; dataset?: Dataset; omitted?: number };
+export const snapshotEntryLimit = 200;
 const format = 'gic-notebook-snapshot-v1';
 const columns = 'id,project,title,slot,created_at,sha256';
 const limit = 2_000_000;
@@ -30,8 +31,10 @@ function bounded(value: unknown, depth = 0): boolean {
   return !value || typeof value !== "object" || (depth < 24 && Object.values(value).every(child => bounded(child,depth+1)));
 }
 
-function checkContents(data: { format: string; events: NotebookEntry[]; dataset?: Dataset }) {
-  if (data?.format !== format || !Array.isArray(data.events) || !data.events.length || data.events.length > 200
+function checkContents(data: { format: string; events: NotebookEntry[]; dataset?: Dataset; omitted?: number }) {
+  if (data?.format !== format || !Array.isArray(data.events) || !data.events.length || data.events.length > snapshotEntryLimit
+    || (data.omitted !== undefined && (!Number.isSafeInteger(data.omitted) || data.omitted < 0
+      || data.events.length !== snapshotEntryLimit))
     || !data.events.every(e => typeof e?.id === 'string' && typeof e.kind === 'string'
       && typeof e.summary === 'string' && typeof e.time === 'string' && 'payload' in e && bounded(e.payload)
       && ['SIMULATED','UNKNOWN','INFERRED'].includes(e.state))) throw new Error(invalid);
@@ -42,10 +45,12 @@ function checkContents(data: { format: string; events: NotebookEntry[]; dataset?
       && typeof r.channel === 'string' && typeof r.unit === 'string'))) throw new Error(invalid);
 }
 
-export async function encodeSnapshot(project: string, title: string, events: NotebookEntry[], dataset?: Dataset) {
+export async function encodeSnapshot(project: string, title: string, events: NotebookEntry[], { dataset, omitted = 0 }: { dataset?: Dataset; omitted?: number } = {}) {
   if (!project.trim() || !title.trim() || project.trim().length > 80 || title.trim().length > 100)
     throw new Error('Enter a project name and a snapshot title.');
-  const data = { format, project: project.trim(), title: title.trim(), events, dataset };
+  // Preserve the exact v1 bytes for short notebooks. A full legacy copy has no known count.
+  const data = { format, project: project.trim(), title: title.trim(), events, dataset,
+    omitted: events.length === snapshotEntryLimit || omitted !== 0 ? omitted : undefined };
   checkContents(data);
   const body = JSON.stringify(data);
   if (new TextEncoder().encode(body).length > limit)
@@ -60,7 +65,7 @@ export async function decodeSnapshot(row: SnapshotMeta & {body: string}): Promis
   try { data = JSON.parse(row.body); } catch { throw new Error(invalid); }
   checkContents(data);
   if (data.project !== row.project || data.title !== row.title) throw new Error(invalid);
-  return { ...row, events: data.events, dataset: data.dataset };
+  return { ...row, events: data.events, dataset: data.dataset, omitted: data.omitted };
 }
 
 // Keep arrays as one field. Expanding large time series into individual differences
