@@ -291,3 +291,8 @@ export function instrumentAxisFraction(value: number, min: number, max: number):
  if (Number.isFinite(span)) return (value - min) / span;
  return (value / 2 - min / 2) / (max / 2 - min / 2);
 }
+
+// Keep the shortest round-trip spelling of the computed number, including signed zero.
+export function formatInstrumentNumber(value: number): string {
+ return Object.is(value, -0) ? '-0' : String(value);
+}

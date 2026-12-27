@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, Download, RefreshCw, Trash2 } from 'lucide-react';
 import { AUTH_STORAGE_KEY } from '@/lib/browser-session';
-import { instrumentSeries, instrumentStatistics, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { formatInstrumentNumber, instrumentSeries, instrumentStatistics, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 import {
   availableSlot, capacity, snapshotEntryLimit, differences, encodeSnapshot, matchesImport, snapshotStore,
   type NotebookEntry, type Snapshot, type SnapshotMeta,
@@ -25,7 +25,7 @@ function ReadingSummary({ snapshot }: { snapshot:Snapshot }) {
         {series.map(([r],i)=><option key={i} value={i}>{r.channel} · {r.unit}</option>)}
       </select>
     </label>
-    <p className="mt-2">{stats.count} samples · Mean {stats.mean.toPrecision(6)} · Range {stats.min} to {stats.max}</p>
+    <p className="mt-2 break-words">{stats.count} samples · Mean {formatInstrumentNumber(stats.mean)} · Range {formatInstrumentNumber(stats.min)} to {formatInstrumentNumber(stats.max)}</p>
     <p>{snapshot.dataset?.rejected} source rows rejected</p>
   </div>;
 }
