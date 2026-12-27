@@ -26,6 +26,8 @@ export async function consumeQuota(actorKey: string, limit: number, windowSecond
     const rpc = intentRequestId ? 'consume_inference_quota_once' : 'consume_inference_quota';
     const response = await fetch(new URL('/rest/v1/rpc/' + rpc, SUPABASE_URL), {
       method: 'POST',
+      // A redirect must never replay a claim or forward service credentials.
+      redirect: 'error',
       headers: { apikey: secret, Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ p_actor_key: actorKey, p_limit: limit, p_window_seconds: windowSeconds,
         ...(intentRequestId ? { p_operation: 'intent', p_request_id: intentRequestId } : {}),

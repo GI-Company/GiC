@@ -65,6 +65,11 @@ not the normalized data. Treat saved data as unverified and use only
 nonconfidential material. These records are stored on GIC's Supabase project,
 not on the separate private research host. They are not end-to-end encrypted.
 
+The notebook retains the latest 200 entries. At capacity, new snapshots include
+the number of earlier entries omitted in the checksummed JSON (`omitted`).
+A value of zero means the notebook filled without dropping entries. Older full
+snapshots without a count show it as unknown. Saving cannot recover lost entries.
+
 **Open A** and **Compare B** show read-only snapshots without replacing local
 work. Pick a recorded entry in each. Matching kinds and evidence labels allow
 field comparisons. Download JSON for complete arrays. SHA-256 covers the

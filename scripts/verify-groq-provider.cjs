@@ -541,3 +541,26 @@ test('a successful retry releases the key for the next intentional submission', 
   assert.equal(new Set(ids.slice(0, 3)).size, 1);
   assert.notEqual(ids[2], ids[3]);
 });
+
+test('quota claims stop at the configured RPC on redirects', async t => {
+  const {createServer} = require('node:http');
+  const paths = [];
+  const server = createServer((request, response) => {
+    paths.push(request.url);
+    request.resume();
+    if (request.url === '/unexpected') {
+      response.writeHead(503).end();
+      return;
+    }
+    response.writeHead(307, {Location:'/unexpected'}).end();
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const {consumeQuota} = load('lib/inference-quota.ts', {
+    NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:' + server.address().port,
+    SUPABASE_SERVICE_ROLE_KEY: 'local-fixture',
+  }, fetch);
+  assert.equal(await consumeQuota('test-user', 8, 3600), null);
+  assert.equal(await consumeQuota('test-user', 8, 3600, crypto.randomUUID()), null);
+  assert.deepEqual(paths, ['/rest/v1/rpc/consume_inference_quota', '/rest/v1/rpc/consume_inference_quota_once']);
+});
