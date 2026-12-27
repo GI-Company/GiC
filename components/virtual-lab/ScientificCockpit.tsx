@@ -7,7 +7,7 @@ import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSetti
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
 import { calculateIsotopeEnvelope, type MassSpectrum } from '@/lib/virtual-lab-mass-spec';
-import { parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentHorizontalAxis, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { formatInstrumentNumber, parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentHorizontalAxis, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 
 const MultiScaleWorld=dynamic(()=>import('./MultiScaleWorld'),{ssr:false,loading:()=> <div className="rounded-xl bg-slate-100 p-8 text-sm">Initializing world navigator…</div>});
 const RhodopsinWorkbench=dynamic(()=>import('./RhodopsinWorkbench'));
@@ -55,12 +55,12 @@ function ImportedSignal({entries}:{entries:Reading[]}){
  const minY=Math.min(...entries.map(x=>x.value)),maxY=Math.max(...entries.map(x=>x.value));
  const pts=instrumentPlotSamples(entries);
  const points=pts.map(r=>String(50+instrumentAxisFraction(coordinate(r),minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
- return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', '+axisLabel+' '+minX+' to '+maxX+', values '+minY+' to '+maxY}>
+ return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', '+axisLabel+' '+formatInstrumentNumber(minX)+' to '+formatInstrumentNumber(maxX)+', values '+formatInstrumentNumber(minY)+' to '+formatInstrumentNumber(maxY)}>
   <line x1="50" x2="740" y1="230" y2="230" stroke="#94a3b8"/><line x1="50" x2="50" y1="25" y2="230" stroke="#94a3b8"/>
   {minX===maxX && minY===maxY ? <circle cx="50" cy="229" r="4" fill="#4ade80"/> :
    <polyline points={points} fill="none" stroke="#4ade80" strokeWidth="2"/>}
-  <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX} {axisLabel}</text>
-  <text x="50" y="18" fontSize="12" fill="#cbd5e1">Value range {minY} to {maxY}</text>
+  <text x="50" y="255" fontSize="12" fill="#cbd5e1">{formatInstrumentNumber(minX)}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{formatInstrumentNumber(maxX)} {axisLabel}</text>
+  <text x="50" y="18" fontSize="12" fill="#cbd5e1">Value range {formatInstrumentNumber(minY)} to {formatInstrumentNumber(maxY)}</text>
  </svg><figcaption className="mt-2 break-all text-xs text-slate-300">
   {missing > 0 && <span className="mb-1 block text-amber-200">
    {missing === entries.length ? 'No timestamps supplied.' : `${missing} of ${entries.length} timestamps missing.`} The horizontal axis shows sample order across all accepted readings, starting at zero. Gaps between samples do not indicate elapsed time.
@@ -213,7 +213,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
       {Object.entries(stats).map(([key,val])=>(
        <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">
         <dt className="break-words text-xs text-slate-500">{key.replaceAll('_',' ')}</dt>
-        <dd className="mt-1 break-all font-mono font-semibold">{String(val)}</dd>
+        <dd className="mt-1 break-all font-mono font-semibold">{formatInstrumentNumber(val)}</dd>
        </div>
       ))}
      </dl>}

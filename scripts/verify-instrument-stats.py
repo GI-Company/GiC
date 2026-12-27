@@ -19,18 +19,22 @@ def check(browser):
     page.get_by_role('button', name='File analysis').first.click()
     page.get_by_label('Select numeric dataset').set_input_files(dict(
         name='readings.csv', mimeType='text/csv',
-        buffer=b'channel,value\na,1000001\na,1000003\nb,-1.2345678901234567e-100'
+        buffer=b'channel,value\na,1000001\na,1000003\nb,-1.2345678901234567e-100\nc,-0'
     ))
     selector = page.get_by_label('Inspect channel and unit')
     expect(selector).to_be_visible()
     stats = page.locator('dl[aria-label="Series statistics"]')
+    expect(stats).to_be_visible()
     expect(stats.locator('dd')).to_have_text(['2', '1000001', '1000003', '1000002', '1'])
     selector.select_option(index=1)
     expect(stats.locator('dd')).to_have_text(['1'] + ['-1.2345678901234567e-100'] * 3 + ['0'])
     for width in [320, 768, 1280]:
         page.set_viewport_size(dict(width=width, height=800))
         for item in stats.locator('dt, dd').all():
+            expect(item).to_be_visible()
             assert item.evaluate('(el) => el.scrollWidth <= el.clientWidth'), (width, item.inner_text())
+    selector.select_option(index=2)
+    expect(stats.locator('dd')).to_have_text(['1', '-0', '-0', '-0', '0'])
 
 
 if __name__ == '__main__':
