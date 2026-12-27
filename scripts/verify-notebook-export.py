@@ -157,11 +157,17 @@ def check(browser):
         note('sample ' + str(i))
     warning = page.get_by_role('status').filter(has_text='Notebook full')
     expect(warning).to_contain_text('oldest')
+    instruments.click()
+    expect(warning).to_be_visible()
+    notebook.click()
     note('sample 200')
     expect(warning).to_contain_text('Earlier entries omitted: 1')
     with page.expect_download() as download:
         export.click()
-    saved = json.loads(Path(download.value.path()).read_bytes())['payload']
+    full = json.loads(Path(download.value.path()).read_bytes())
+    saved = full['payload']
+    raw = json.dumps(saved, separators=(',', ':')).encode()
+    assert hashlib.sha256(raw).hexdigest() == full['sha256']
     assert [e['summary'] for e in saved['events']] == ['sample ' + str(i) for i in range(1, 201)]
     assert 'Earlier entries omitted: 1' in saved['source_notice']
     clear.click()

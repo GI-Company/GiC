@@ -179,6 +179,11 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   {!embedded && <nav aria-label="Lab workspaces" className="flex gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-white p-2" role="tablist">
    {tabs.map(t=><button key={t.id} type="button" role="tab" id={'lab-tab-'+t.id} aria-controls={'lab-panel-'+t.id} aria-selected={tab===t.id} tabIndex={tab===t.id?0:-1} onKeyDown={e=>{const index=tabs.findIndex(item=>item.id===t.id);const next=e.key==='ArrowRight'?(index+1)%tabs.length:e.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;if(next>=0){e.preventDefault();setTab(tabs[next].id);document.getElementById('lab-tab-'+tabs[next].id)?.focus();}}} onClick={()=>setTab(t.id)} className={'min-w-36 shrink-0 rounded-lg px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-blue-700 '+(tab===t.id?'bg-blue-700 text-white':'bg-slate-50 hover:bg-slate-100')}><strong className="block text-xs">{t.label}</strong><span className="mt-1 block text-[11px] opacity-75">{t.subtitle}</span></button>)}
   </nav>}
+    <div role="status" aria-atomic="true">
+     {events.length===notebookLimit && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      Notebook full. Export now to keep the oldest entry before adding another. Notebook and ledger exports include only the latest {notebookLimit} entries. {omissionNotice && <>{omissionNotice} Only the notebook JSON records this count.</>}
+     </p>}
+    </div>
   <div role="tabpanel" aria-label={embedded ? tabs.find(item=>item.id===tab)?.label : undefined} id={'lab-panel-'+tab} aria-labelledby={embedded ? undefined : 'lab-tab-'+tab} className="min-w-0">
    <div hidden={tab!=='simulation'}><VirtualLabWorkbench accessToken={accessToken} onEvidence={e=>record('RK4 experiment','SIMULATED',e.protocol.parameter+' · '+e.runs+' trajectories · '+e.sha256.slice(0,12)+'…',e)}/></div>
    <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
@@ -207,11 +212,6 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    </section>}
    <section hidden={tab!=='notebook'} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><Database size={20}/> Research notebook</h3><p className="text-sm text-slate-600">A session-level record of simulated runs, locally inspected imports and researcher notes. Exports are hashed but not signed .vlab evidence bundles.</p>
-    <div role="status" aria-atomic="true">
-     {events.length===notebookLimit && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-      Notebook full. Export now to keep the oldest entry before adding another. Notebook and ledger exports include only the latest {notebookLimit} entries. {omissionNotice}
-     </p>}
-    </div>
     <div className="flex flex-wrap gap-2"><button disabled={!events.length} onClick={()=>void notebookExport()} type="button" className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download size={16}/> Export with SHA-256</button><button type="button" onClick={clearSession} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Clear session</button></div>
     {exportError&&<p role="alert" className="text-sm text-red-700">{exportError}</p>}
     {notebookFile&&<div className="space-y-2">
