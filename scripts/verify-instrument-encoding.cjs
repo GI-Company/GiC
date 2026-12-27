@@ -158,3 +158,11 @@ test('large label spelling survives escaped keys while measurements stay numeric
   assert.equal(row.unit, '42');
   assert.equal(row.value, 1e18);
 });
+
+test('JSONL treats numeric identifiers as text even at rounding and overflow boundaries', () => {
+  const labels = ['9007199254740991', '9007199254740991.1', '1e999', '1e-999', '0', '-0', '1.0', '1'];
+  const text = labels.map(id => `{"value":1,"channel":${id}}`).concat('{"channel":1,"value":1e999}').join('\n');
+  const data = parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'sensors.jsonl');
+  assert.equal(data.rejected, 1);
+  assert.deepEqual(Array.from(data.channels), labels);
+});

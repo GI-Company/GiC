@@ -3,7 +3,9 @@ export type Reading = { time:number|null; value:number; channel:string; unit:str
 export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
 const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
-const columnGroups=[keys,timeKeys,['channel','sensor'],['unit','units']];
+const labelGroups = [['channel','sensor'],['unit','units']];
+const labelKeys = labelGroups.flat();
+const columnGroups=[keys,timeKeys,...labelGroups];
 const instrumentColumns=new Set(columnGroups.flat());
 function numeric(row:Record<string,unknown>, names:string[]):number|null {
  for(const key of names){const v=row[key];if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}
@@ -54,11 +56,6 @@ function csvHeader(fields: string[] | null) {
  return header;
 }
 
-const labelKeys = columnGroups.slice(2).flat();
-function largeLabel(value: unknown) {
- return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) > Number.MAX_SAFE_INTEGER;
-}
-
 // JSON.parse validates the syntax but keeps only the last occurrence of a key.
 // Walk the validated source once to check top-level instrument keys only.
 function prepareJsonFields(line: string, row: Record<string, unknown>) {
@@ -67,7 +64,7 @@ function prepareJsonFields(line: string, row: Record<string, unknown>) {
  // so any surplus still needs the full check.
  let remaining = Object.keys(row).length;
  for (let i = line.indexOf(':'); i !== -1 && remaining >= 0; i = line.indexOf(':', i + 1)) remaining--;
- if (remaining === 0 && !labelKeys.some(key => largeLabel(row[key]))) return true;
+ if (remaining === 0 && !labelKeys.some(key => typeof row[key] === 'number')) return true;
 
  const seen = new Set<string>();
  let depth = 0;
@@ -90,9 +87,9 @@ function prepareJsonFields(line: string, row: Record<string, unknown>) {
    if (!instrumentColumns.has(name)) continue;
    if (seen.has(name)) return false;
    seen.add(name);
-   // Large numeric identifiers may already have rounded to the same double.
+   // Like CSV, labels are text. Parsed numbers can round together or overflow.
    // Preserve the validated source token for labels only, never measurements.
-   if (labelKeys.includes(name) && largeLabel(row[name])) {
+   if (labelKeys.includes(name) && typeof row[name] === 'number') {
     let from = next + 1;
     while (from < line.length && /\s/.test(line[from])) from++;
     let end = from;
