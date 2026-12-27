@@ -35,7 +35,7 @@ async function access(req:NextRequest) {
 export async function GET(req:NextRequest) {
   const check=await access(req);
   if (check.error) return check.error;
-  return NextResponse.json({authorized:true,tier:check.tier,provider:'gemini',ai_available:Boolean(getGeminiKey())},{headers});
+  return NextResponse.json({authorized:true,accountId:check.me.id,tier:check.tier,provider:'gemini',ai_available:Boolean(getGeminiKey())},{headers});
 }
 async function claimLabQuota(scope:'lab-run'|'lab-agent',userId:string) {
   const quota=await consumeWorkbenchQuota(`${scope}:${userId}`);

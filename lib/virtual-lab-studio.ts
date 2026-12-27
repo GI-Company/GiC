@@ -21,7 +21,7 @@ export const studioModules: Array<{
   { id: 'optics', label: 'Optical sandbox', group: 'EXPERIMENT', description: 'Synthetic optical frames and packets', minimum: 'researcher' },
   { id: 'mass', label: 'Mass spectrometry', group: 'EXPERIMENT', description: 'Calculated precursor isotope envelopes', minimum: 'researcher' },
   { id: 'instrument', label: 'File analysis', group: 'EXPERIMENT', description: 'Local CSV/JSONL numeric inspection', minimum: 'researcher' },
-  { id: 'notebook', label: 'Evidence notebook', group: 'EVIDENCE', description: 'Session evidence, notes and SHA-256 exports', minimum: 'researcher' },
+  { id: 'notebook', label: 'Evidence notebook', group: 'EVIDENCE', description: 'Save, reopen and compare research snapshots', minimum: 'researcher' },
   { id: 'projects', label: 'Private projects', group: 'EVIDENCE', description: 'Authorized research service projects and campaign reads', minimum: 'researcher' },
   { id: 'laboratory', label: 'Pilot planner', group: 'ADVANCED', description: 'Local review-ready laboratory protocol draft', minimum: 'laboratory' },
   { id: 'desktop', label: 'Desktop & integration', group: 'ADVANCED', description: 'Native Qt and private service readiness', minimum: 'free' },

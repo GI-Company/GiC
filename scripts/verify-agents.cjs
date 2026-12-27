@@ -453,3 +453,43 @@ test('Blank sensor and units aliases use the same series as omitted labels',()=>
   assert.deepEqual(Array.from(instrumentSeries(result.readings),group=>instrumentStatistics(group).mean),[2,5]);
  }
 });
+
+test('malformed auth identities never reach lab billing or quota checks', async () => {
+  for (const id of [42, {}, ['test-user'], '   ', ' test-user ']) {
+    const h = accessHarness('paid');
+    const upstream = h.fetch;
+    const calls = [];
+    h.fetch = async (url, init) => {
+      if (String(url).includes('/auth/v1/user')) return {ok:true, json:async()=>({id})};
+      calls.push(String(url));
+      return upstream(url, init);
+    };
+    const route = h.load('app/api/virtual-lab/route');
+    assert.equal((await route.GET(request())).status, 401);
+    assert.equal((await route.POST(request('POST', {action:'run'}))).status, 401);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('notebook access keeps verified identity when lab execution quota is unavailable', async () => {
+  const h = accessHarness('paid');
+  const upstream = h.fetch;
+  const actors = [];
+  h.fetch = async (url, init) => {
+    if (!String(url).includes('consume_inference_quota')) return upstream(url, init);
+    actors.push(JSON.parse(init.body).p_actor_key);
+    return {ok:false, status:503};
+  };
+  const route = h.load('app/api/virtual-lab/route');
+  const access = await route.GET(request());
+  assert.equal(access.status, 200);
+  assert.equal(access.headers.get('cache-control'), 'no-store');
+  assert.equal((await access.json()).accountId, 'test-user');
+  assert.deepEqual(actors, []);
+  const protocol = h.load('lib/virtual-lab-demo').DEFAULT_PROPOSAL;
+  const run = await route.POST(request('POST', {action:'run', protocol, accountId:'other'}));
+  assert.equal(run.status, 503);
+  const digest = require('node:crypto').createHash('sha256').update('lab-run:test-user').digest('hex');
+  assert.deepEqual(actors, ['artifact:' + digest]);
+  assert.equal(h.count.provider, 0);
+});

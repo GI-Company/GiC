@@ -25,7 +25,12 @@ export async function user(req: NextRequest) {
       signal: AbortSignal.timeout(5_000),
     });
     if (!response.ok) return null;
-    return await response.json() as { id?: string };
+    // Do not coerce malformed identities into shared entitlement or quota keys.
+    const identity: unknown = await response.json();
+    if (!identity || typeof identity !== 'object' || !('id' in identity)) return null;
+    const { id } = identity;
+    if (typeof id !== 'string' || !id || id.trim() !== id) return null;
+    return { id };
   } catch {
     return null;
   }
