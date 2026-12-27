@@ -6,14 +6,16 @@ import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSetti
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
 import { calculateIsotopeEnvelope, type MassSpectrum } from '@/lib/virtual-lab-mass-spec';
-import { parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentHorizontalAxis, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 
 const MultiScaleWorld=dynamic(()=>import('./MultiScaleWorld'),{ssr:false,loading:()=> <div className="rounded-xl bg-slate-100 p-8 text-sm">Initializing world navigator…</div>});
 const RhodopsinWorkbench=dynamic(()=>import('./RhodopsinWorkbench'));
 const OpticalSandbox=dynamic(()=>import('./OpticalSandbox'));
+const NotebookArchive=dynamic(()=>import('./NotebookArchive'));
 const EvidenceLedgerPanel=dynamic(()=>import('./EvidenceLedgerPanel'));
 export type CockpitTab='simulation'|'structure'|'rhodopsin'|'mass'|'instrument'|'optics'|'notebook';
 type Tab = CockpitTab;
+const notebookLimit = 200;
 type Event={id:string;kind:string;state:'SIMULATED'|'UNKNOWN'|'INFERRED';summary:string;time:string;payload:unknown};
 const tabs:Array<{id:Tab;label:string;subtitle:string}>=[
  {id:'structure',label:'Multi-scale world',subtitle:'Tissue → cell → protein'},
@@ -45,17 +47,24 @@ function IsotopePlot({spectrum}:{spectrum:MassSpectrum}){
 }
 function ImportedSignal({entries}:{entries:Reading[]}){
  const {channel, unit}=entries[0];
- const minX=Math.min(...entries.map(x=>x.time)),maxX=Math.max(...entries.map(x=>x.time));
+ const {coordinate, missing}=instrumentHorizontalAxis(entries);
+ const axisLabel=missing ? 'sample index' : 'time';
+ const coordinates=entries.map(coordinate);
+ const minX=Math.min(...coordinates),maxX=Math.max(...coordinates);
  const minY=Math.min(...entries.map(x=>x.value)),maxY=Math.max(...entries.map(x=>x.value));
  const pts=instrumentPlotSamples(entries);
- const points=pts.map(r=>String(50+instrumentAxisFraction(r.time,minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
- return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', time '+minX+' to '+maxX+', values '+minY+' to '+maxY}>
+ const points=pts.map(r=>String(50+instrumentAxisFraction(coordinate(r),minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
+ return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', '+axisLabel+' '+minX+' to '+maxX+', values '+minY+' to '+maxY}>
   <line x1="50" x2="740" y1="230" y2="230" stroke="#94a3b8"/><line x1="50" x2="50" y1="25" y2="230" stroke="#94a3b8"/>
   {minX===maxX && minY===maxY ? <circle cx="50" cy="229" r="4" fill="#4ade80"/> :
    <polyline points={points} fill="none" stroke="#4ade80" strokeWidth="2"/>}
-  <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX} time units</text>
+  <text x="50" y="255" fontSize="12" fill="#cbd5e1">{minX}</text><text x="740" y="255" textAnchor="end" fontSize="12" fill="#cbd5e1">{maxX} {axisLabel}</text>
   <text x="50" y="18" fontSize="12" fill="#cbd5e1">Value range {minY} to {maxY}</text>
- </svg><figcaption className="mt-2 break-all text-xs text-slate-300">{channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.{pts.length < entries.length && <> Showing {pts.length} of {entries.length} readings, including endpoints and local minima and maxima. Statistics use all readings in this series.</>}</figcaption></figure>;
+ </svg><figcaption className="mt-2 break-all text-xs text-slate-300">
+  {missing > 0 && <span className="mb-1 block text-amber-200">
+   {missing === entries.length ? 'No timestamps supplied.' : `${missing} of ${entries.length} timestamps missing.`} The horizontal axis shows sample order across all accepted readings, starting at zero. Gaps between samples do not indicate elapsed time.
+  </span>}
+  {channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.{pts.length < entries.length && <> Showing {pts.length} of {entries.length} readings, including endpoints and local minima and maxima. Statistics use all readings in this series.</>}</figcaption></figure>;
 }
 export default function ScientificCockpit({accessToken, activeTab, embedded=false, onTabChange}:{
  accessToken:string; activeTab?:CockpitTab; embedded?:boolean; onTabChange?:(tab:CockpitTab)=>void;
@@ -95,14 +104,20 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   setExportError('');
  }
  const [instrument,setInstrument]=useState<InstrumentImport|null>(null),[filename,setFilename]=useState(''),[fileHash,setFileHash]=useState(''),[seriesIndex,setSeriesIndex]=useState(0),[instrumentError,setInstrumentError]=useState('');
- const [events,setEvents]=useState<Event[]>([]),[note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
+ const [{events,omitted},setNotebook]=useState<{events:Event[];omitted:number}>({events:[],omitted:0});
+ const omissionNotice=omitted ? 'Earlier entries omitted: '+omitted+'.' : '';
+ const [note,setNote]=useState(''),[notebookFile,setNotebookFile]=useState<{hash:string;json:string}|null>(null);
  const series=useMemo(()=>instrument ? instrumentSeries(instrument.readings) : [],[instrument]);
  const selected=series[seriesIndex];
  const stats=useMemo(()=>selected?instrumentStatistics(selected):null,[selected]);
  function record(kind:string,state:Event['state'],summary:string,payload:unknown){
   // Workbench callbacks capture the session in which the run started.
   if(ledgerRevision!==sessionRevision.current)return;
-  setEvents(previous=>[...previous,{id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()}].slice(-200));
+  const entry={id:crypto.randomUUID(),kind,state,summary,payload,time:new Date().toISOString()};
+  setNotebook(previous=>({
+   events:[...previous.events,entry].slice(-notebookLimit),
+   omitted:previous.omitted+(previous.events.length===notebookLimit ? 1 : 0),
+  }));
   invalidateExport();
  }
  // Keep the previous calculation available only when its inputs match the editor.
@@ -121,7 +136,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  function clearSession(){
   // A file still being read or hashed belongs to the previous notebook.
   importRevision.current++;
-  setEvents([]);
+  setNotebook({events:[],omitted:0});
   invalidateExport();
   sessionRevision.current++;
   setLedgerRevision(sessionRevision.current);
@@ -145,7 +160,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   invalidateExport();
   const revision=exportRevision.current;
   try {
-   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.',events};
+   const payload={format:'gic-scientific-cockpit-notebook-v1',created:new Date().toISOString(),source_notice:'SHA-256 does not prove the origin of imported data. Not an Ed25519-signed .vlab bundle.'+(omissionNotice ? ' '+omissionNotice : ''),events};
    const hash=await sha256(JSON.stringify(payload));
    if(revision!==exportRevision.current)return;
    const json=JSON.stringify({payload,sha256:hash},null,2);
@@ -165,6 +180,11 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   {!embedded && <nav aria-label="Lab workspaces" className="flex gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-white p-2" role="tablist">
    {tabs.map(t=><button key={t.id} type="button" role="tab" id={'lab-tab-'+t.id} aria-controls={'lab-panel-'+t.id} aria-selected={tab===t.id} tabIndex={tab===t.id?0:-1} onKeyDown={e=>{const index=tabs.findIndex(item=>item.id===t.id);const next=e.key==='ArrowRight'?(index+1)%tabs.length:e.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;if(next>=0){e.preventDefault();setTab(tabs[next].id);document.getElementById('lab-tab-'+tabs[next].id)?.focus();}}} onClick={()=>setTab(t.id)} className={'min-w-36 shrink-0 rounded-lg px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-blue-700 '+(tab===t.id?'bg-blue-700 text-white':'bg-slate-50 hover:bg-slate-100')}><strong className="block text-xs">{t.label}</strong><span className="mt-1 block text-[11px] opacity-75">{t.subtitle}</span></button>)}
   </nav>}
+    <div role="status" aria-atomic="true">
+     {events.length===notebookLimit && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      Notebook full. Export now to keep the oldest entry before adding another. Notebook and ledger exports include only the latest {notebookLimit} entries. {omissionNotice && <>{omissionNotice} Only the notebook JSON records this count.</>}
+     </p>}
+    </div>
   <div role="tabpanel" aria-label={embedded ? tabs.find(item=>item.id===tab)?.label : undefined} id={'lab-panel-'+tab} aria-labelledby={embedded ? undefined : 'lab-tab-'+tab} className="min-w-0">
    <div hidden={tab!=='simulation'}><VirtualLabWorkbench accessToken={accessToken} onEvidence={e=>record('RK4 experiment','SIMULATED',e.protocol.parameter+' · '+e.runs+' trajectories · '+e.sha256.slice(0,12)+'…',e)}/></div>
    <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
@@ -179,7 +199,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
     {spectrum&&<><div className="grid gap-3 sm:grid-cols-3">{[['Monoisotopic m/z',spectrum.monoisotopic_mz.toFixed(6)],['Peak clusters',String(spectrum.peaks.length)],['Probability retained',(100*spectrum.displayed_probability).toFixed(3)+'%']].map(([label,value])=><div key={label} className="rounded-xl bg-slate-50 p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 font-mono text-lg font-semibold">{value}</p></div>)}</div><IsotopePlot spectrum={spectrum}/><div className="max-h-64 overflow-auto rounded-xl border border-slate-200"><table className="w-full text-left text-xs"><thead><tr className="bg-slate-100"><th className="p-2">Nominal shift</th><th className="p-2">m/z</th><th className="p-2">Intensity</th><th className="p-2">Probability</th></tr></thead><tbody>{spectrum.peaks.map(p=><tr key={p.nominal_shift} className="border-t border-slate-100"><td className="p-2">{p.nominal_shift}</td><td className="p-2 font-mono">{p.mz.toFixed(6)}</td><td className="p-2">{p.relative_intensity.toFixed(3)}%</td><td className="p-2">{p.probability.toExponential(3)}</td></tr>)}</tbody></table></div><button type="button" onClick={()=>download('isotope-envelope-'+spectrum.formula+'.json',JSON.stringify(spectrum,null,2))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Download size={16}/> Export spectrum</button><p className="text-xs leading-5 text-slate-600">{spectrum.limitations}</p></>}
    </section>}
    {tab==='instrument'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-    <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load UTF-8 CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. No upload to Gemini or the GIC server.</p>
+    <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load UTF-8 CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. The original file stays here. You can choose to save parsed readings in the notebook.</p>
     <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>{
       const file=e.currentTarget.files?.[0];
       e.currentTarget.value='';
@@ -203,6 +223,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
      </details>
     </div>}
     <form onSubmit={e=>{e.preventDefault();if(note.trim()){record('Research note','INFERRED',note.trim().slice(0,200),{text:note.trim()});setNote('');}}} className="space-y-2"><label className="block text-sm font-semibold">Research note<textarea rows={3} maxLength={3000} value={note} onChange={e=>setNote(e.target.value)} className="mt-2 block w-full rounded-lg border border-slate-300 p-3"/></label><button disabled={!note.trim()} className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50" type="submit">Add note</button></form>
+    {accessToken && tab==='notebook' && <NotebookArchive key={`archive-${ledgerRevision}`} entries={events} token={accessToken} instrument={instrument} fileHash={fileHash}/>}
     {events.length===0?<p className="rounded-lg bg-slate-50 p-5 text-sm">No notebook entries yet. Run a simulation, calculate an isotope spectrum, or import data.</p>:<ol className="space-y-3">{events.slice().reverse().map(e=><li key={e.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap gap-3 text-xs"><strong className="text-blue-800">{e.kind}</strong><span className="text-amber-800">{e.state}</span><time className="text-slate-500">{e.time}</time></div><p className="mt-2 break-words text-sm">{e.summary}</p></li>)}</ol>}
     <EvidenceLedgerPanel key={ledgerRevision} entries={events}/>
    </section>

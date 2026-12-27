@@ -1,5 +1,5 @@
 
-export type Reading = { time:number; value:number; channel:string; unit:string; index:number };
+export type Reading = { time:number|null; value:number; channel:string; unit:string; index:number };
 export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
 const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
@@ -54,6 +54,42 @@ function csvHeader(fields: string[] | null) {
  return header;
 }
 
+// JSON.parse validates the syntax but keeps only the last occurrence of a key.
+// Walk the validated source once to check top-level instrument keys only.
+function hasDuplicateReadingField(line: string, row: object) {
+ // Every key needs a colon. If the total equals the surviving key count,
+ // there cannot be overwritten keys. Nested fields or text may add colons,
+ // so any surplus still needs the full check.
+ let remaining = Object.keys(row).length;
+ for (let i = line.indexOf(':'); i !== -1 && remaining >= 0; i = line.indexOf(':', i + 1)) remaining--;
+ if (remaining === 0) return false;
+
+ const seen = new Set<string>();
+ let depth = 0;
+ for (let i = 0; i < line.length; i++) {
+  const c = line[i];
+  if (c === '{' || c === '[') depth++;
+  else if (c === '}' || c === ']') depth--;
+  else if (c === '"') {
+   const start = i;
+   let escaped = false;
+   while (++i < line.length && line[i] !== '"') {
+    if (line[i] === '\\') { escaped = true; i++; }
+   }
+   if (depth !== 1) continue;
+   let next = i + 1;
+   while (next < line.length && /\s/.test(line[next])) next++;
+   if (line[next] !== ':') continue;
+   // Decode escapes so "value" and "val\u0075e" identify the same field.
+   const name: string = escaped ? JSON.parse(line.slice(start, i + 1)) : line.slice(start + 1, i);
+   if (!instrumentColumns.has(name)) continue;
+   if (seen.has(name)) return true;
+   seen.add(name);
+  }
+ }
+ return false;
+}
+
 function csvRow(cols:string[], header:string[]){
  if(cols.length!==header.length)throw new Error('Invalid CSV column count.');
  return Object.fromEntries(header.map((key,j)=>[key,cols[j]]));
@@ -91,13 +127,14 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  const records = csv ? csvRecords(text) : null;
  const schema = records ? csvHeader(records.next().value ?? null) : [];
  const lines = records ?? text.split(/\r?\n/).filter(Boolean);
- const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false;
+ const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false, duplicateField=false;
  for (const line of lines) {
   if (readings.length + rejected >= 12000) throw new Error('Maximum 12,000 rows per import.');
   if (line === null) { rejected++; continue; }
   try{
    const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
    if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
+   if(typeof line==='string' && hasDuplicateReadingField(line, data)){duplicateField=true;rejected++;continue;}
    const row=data as Record<string,unknown>;
    if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
    const value=numeric(row,keys);
@@ -105,10 +142,10 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    // Only absent times may fall back to the accepted reading index.
    const parsedTime=numeric(row,timeKeys);
    if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;rejected++;continue;}
-   const time=parsedTime??readings.length;
-   readings.push({time,value,index:readings.length,channel:String(row.channel??row.sensor??'default'),unit:String(row.unit??row.units??'unspecified')});
+   readings.push({time:parsedTime,value,index:readings.length,channel:String(row.channel??'default'),unit:String(row.unit??'unspecified')});
   }catch{rejected++;}
  }
+ if(!readings.length && duplicateField)throw new Error('Duplicate JSONL reading fields. Use each measurement, time, channel or unit field only once per row.');
  if(!readings.length && invalidTime)throw new Error('No valid readings. Use finite numeric times or leave time blank for sample order.');
  if(!readings.length && invalidFields)throw new Error('No valid readings. Use one measurement, time, channel and unit per row. Supply each as text or a finite number.');
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
@@ -190,12 +227,31 @@ export function instrumentStatistics(rows:Reading[]){
  return {count, min, max, mean, standard_deviation};
 }
 
+// Decide from the entire selected series before reducing it for display.
+// A missing time must not turn a sample index into a timestamp.
+export function instrumentHorizontalAxis(rows: Reading[]) {
+ const missing = rows.reduce((count, row) => count + (row.time === null ? 1 : 0), 0);
+ const coordinate = (row: Reading) => missing || row.time === null ? row.index : row.time;
+ return { coordinate, missing };
+}
+
 // Reserve both endpoints and two extrema per contiguous group of samples.
 // Use source order even when timestamps repeat or go backwards.
 export function instrumentPlotSamples(rows: Reading[]): Reading[] {
  const limit = 750;
  if (rows.length <= limit) return rows;
- const groups = (limit - 2) / 2;
+ // A timestamp reversal can put either horizontal bound inside a bucket.
+ // Reserve space only for bounds the endpoints do not already represent.
+ const { coordinate } = instrumentHorizontalAxis(rows);
+ const last = rows[rows.length - 1];
+ let left = coordinate(rows[0]) <= coordinate(last) ? rows[0] : last;
+ let right = left === last ? rows[0] : last;
+ for (const row of rows) {
+  if (coordinate(row) < coordinate(left)) left = row;
+  if (coordinate(row) > coordinate(right)) right = row;
+ }
+ const bounds = [left, right].filter(row => row !== rows[0] && row !== last);
+ const groups = Math.floor((limit - 2 - bounds.length) / 2);
  const interior = rows.length - 2;
  const samples = [rows[0]];
  let start = 1;
@@ -209,7 +265,11 @@ export function instrumentPlotSamples(rows: Reading[]): Reading[] {
   samples.push(rows[Math.min(low, high)], rows[Math.max(low, high)]);
   start = end;
  }
- samples.push(rows[rows.length - 1]);
+ samples.push(last);
+ if (bounds.length) {
+  for (const row of bounds) if (!samples.includes(row)) samples.push(row);
+  samples.sort((a, b) => a.index - b.index);
+ }
  return samples;
 }
 

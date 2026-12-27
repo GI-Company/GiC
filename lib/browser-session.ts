@@ -32,11 +32,17 @@ function readStored() {
   }
 }
 
+function notifySessionChange() {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+    window.dispatchEvent(new Event('gic-session-change'));
+}
+
 export function saveBrowserSession(next: AuthSession | null, expected?: string): Promise<boolean> {
   return exclusive('storage', async () => {
     if (expected !== undefined && localStorage.getItem(AUTH_STORAGE_KEY) !== expected) return false;
     if (next) localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(next));
     else localStorage.removeItem(AUTH_STORAGE_KEY);
+    notifySessionChange();
     return true;
   });
 }
@@ -53,6 +59,7 @@ export function clearBrowserSession(previous: AuthSession): Promise<void> {
     const current = readStored()?.session;
     if (current && (current.access_token === previous.access_token || sameAccount(previous, current))) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      notifySessionChange();
     }
   });
 }
@@ -83,10 +90,18 @@ async function rotate(snapshot: string, session: AuthSession): Promise<AuthSessi
     throw new Error('Your session could not be refreshed. Please try again.');
   }
   const next = await response.json() as AuthSession;
+  // Prefer the absolute expiry. Only default when both fields are absent.
+  // Never concatenate a string lifetime onto the Unix timestamp.
+  const now = Math.floor(Date.now() / 1000);
+  const lifetime = next?.expires_in === undefined ? 3600 : next.expires_in;
+  const expiresAt = next?.expires_at !== undefined ? next.expires_at
+    : typeof lifetime === 'number' ? now + lifetime : NaN;
   // A refresh may rotate credentials, but it must preserve a known account.
   // Older stored sessions may lack user metadata until their first refresh.
   if (typeof next?.access_token !== 'string' || !next.access_token.trim()
     || typeof next.refresh_token !== 'string' || !next.refresh_token.trim()
+    || !Number.isSafeInteger(expiresAt) || expiresAt <= now
+    || !Number.isFinite(new Date(expiresAt * 1000).getTime())
     || (session.user?.id !== undefined && !sameAccount(session, next))) {
     // Without Web Locks, another tab may have completed a valid rotation
     // during this request. Never substitute the unchanged session on failure.
@@ -97,7 +112,7 @@ async function rotate(snapshot: string, session: AuthSession): Promise<AuthSessi
     }
     throw new Error('Your session could not be refreshed.');
   }
-  next.expires_at = next.expires_at || Math.floor(Date.now() / 1000) + (next.expires_in || 3600);
+  next.expires_at = expiresAt;
   // Check again inside the write lock after the network and response body settle.
   return await saveBrowserSession(next, snapshot) ? next : alreadyRotated(session);
 }

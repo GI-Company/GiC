@@ -54,3 +54,24 @@ export async function verifyEvidenceLedger(input: unknown, signal?: AbortSignal)
   if (linked.size !== artifacts.size || previousHash !== bundle.root) return fail('CHAIN_MISMATCH', 'Root or artifact coverage mismatch.');
   return { valid: true, code: 'CHECKSUMS_MATCH', message: 'Artifact hashes and event links match. This unsigned ledger does not authenticate an author, laboratory, instrument, or measurement.' };
 }
+
+// Decode before verification so replacement characters cannot silently change
+// the evidence. Browser JSON errors can include excerpts from private notes.
+export async function checkLedgerFile(file: Blob) {
+  if (file.size > 2_000_000) throw new Error('Select a JSON ledger no larger than 2 MB.');
+  const bytes = await file.arrayBuffer();
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('This ledger is not valid UTF-8. Re-export the original file as UTF-8 JSON.');
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid JSON. Select a complete evidence ledger file.');
+  }
+  const result = await verifyEvidenceLedger(value);
+  return { result, bundle: result.valid ? value as EvidenceLedger : null };
+}

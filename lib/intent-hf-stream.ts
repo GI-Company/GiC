@@ -1,8 +1,9 @@
 // Gradio's /call API sends cumulative outputs as server-sent events.
 export async function* gradioEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   const limit = 100_000;
+  let endedWithCR = false;
   let pending = '';
   let dataLength = 0;
   let event = '';
@@ -12,12 +13,26 @@ export async function* gradioEvents(body: ReadableStream<Uint8Array>) {
       const chunk = await reader.read();
       // A single read can contain many complete events. Bound individual
       // lines and the joined data payload independently of transport framing.
-      const text = decoder.decode(chunk.value, { stream: !chunk.done });
+      let text: string;
+      try {
+        text = decoder.decode(chunk.value, { stream: !chunk.done });
+      } catch (error) {
+        // Never log provider payloads or decoder exceptions.
+        console.warn('[intent-mini] Invalid UTF-8 in Hugging Face inference stream.');
+        throw error;
+      }
+      // SSE permits CR, LF and CRLF. Dispatch CR immediately, absorbing
+      // its optional LF even across empty reads or partial UTF-8 sequences.
+      if (text.length) {
+        if (endedWithCR && text.startsWith('\n')) text = text.slice(1);
+        endedWithCR = text.endsWith('\r');
+        if (text.includes('\r')) text = text.replace(/\r\n?/g, '\n');
+      }
       let start = 0;
       let end: number;
       while ((end = text.indexOf('\n', start)) !== -1) {
         if (pending.length + end - start > limit) throw new Error('Oversized inference event.');
-        const line = (pending + text.slice(start, end)).replace(/\r$/, '');
+        const line = pending + text.slice(start, end);
         pending = '';
         start = end + 1;
         if (!line) {

@@ -49,3 +49,33 @@ No merge into `main`, live backend enablement, or academic/student deployment is
 ## Stripe live account verification (Nov 2026)
 
 The connected GIC live Stripe account presently contains existing LooseMouth Paid ($4.99/month) and Enhanced ($14.99/month) products. No separate VirtualLab Researcher or Laboratory products/prices were present at inspection. The site's proposed $9.99 / $29.99 amounts remain **proposed**, not approved live prices; checkout remains unavailable until explicit price/product configuration is completed. No Stripe objects, customer records or active subscriptions were changed as part of this UI release. The Supabase VirtualLab entitlement/Stripe event/feedback tables were added with an additive migration; existing GIC billing records were not modified. Existing GIC Paid/Enhanced accounts continue to access the Researcher-level scientific tools; only an independently active Laboratory entitlement opens the Laboratory planner.
+
+## Saved research in the web notebook
+
+In the paid Evidence notebook, choose **Open project history**. Enter a project
+name and a snapshot title, then choose **Save snapshot**. Reuse the exact project
+name to group versions. Saving records the current entries (including notes,
+parameters and source metadata), not the state of every tool. Add draft notes
+before saving. There is no background save or upload of original files.
+
+Only the latest import's parsed readings can be included, by explicit opt-in
+when its evidence is still in the session. Rejected rows and unused source
+columns are excluded. The original file digest identifies the source file,
+not the normalized data. Treat saved data as unverified and use only
+nonconfidential material. These records are stored on GIC's Supabase project,
+not on the separate private research host. They are not end-to-end encrypted.
+
+**Open A** and **Compare B** show read-only snapshots without replacing local
+work. Pick a recorded entry in each. Matching kinds and evidence labels allow
+field comparisons. Download JSON for complete arrays. SHA-256 covers the
+exact UTF-8 JSON (including names) and does not authenticate the source.
+Successful saves are immutable, individually deletable and scoped to the
+current account. The limit is 40 snapshots of 2,000,000 bytes each per
+account. Clearing local evidence does not delete saved snapshots. Expired
+plans lose access, so export before canceling. Removing the auth user
+cascades to their snapshots.
+
+The table uses Supabase RLS and authenticated column grants. No service token
+is used by the archive. The existing cockpit entitlement check and database
+policy must remain aligned. Run `npm run test:research` to exercise the
+migration on disposable PostgreSQL and test the browser data layer offline.

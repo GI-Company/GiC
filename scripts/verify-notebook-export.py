@@ -3,7 +3,7 @@ create app/local-check/page.tsx with these two lines, then run Next dev on
 127.0.0.1:3972. Never deploy the fixture.
 
 import ScientificCockpit from '@/components/virtual-lab/ScientificCockpit';
-export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken=""/>}
+export default function Page(){return <ScientificCockpit activeTab="notebook" accessToken="offline-fixture"/>}
 """
 import hashlib
 import json
@@ -43,6 +43,16 @@ def check(browser):
     clear = page.get_by_role('button', name='Clear session')
     instruments = page.get_by_role('tab', name='Instrument analysis')
     notebook = page.get_by_role('tab', name='Evidence notebook')
+    # Sibling key collisions used to strand stale archives on notebook updates.
+    archive = page.get_by_role('region', name='Saved research')
+    expect(archive).to_have_count(1)
+    note('first')
+    note('second')
+    expect(archive).to_have_count(1)
+    clear.click()
+    expect(archive).to_have_count(1)
+    expect(export).to_be_disabled()
+
     dataset = page.get_by_label('Select numeric dataset')
     sample = {'name': 'sensor.csv', 'mimeType': 'text/csv', 'buffer': b'value,unit\n12,mV'}
     page.get_by_role('tab', name='Virtual mass spec').click()
@@ -152,6 +162,27 @@ def check(browser):
     note('another change')
     expect(page.get_by_text('CHECKSUMS_MATCH')).to_be_visible()
     clear.click()
+    page.evaluate('window.downloadClicks = 0')
+    for i in range(200):
+        note('sample ' + str(i))
+    warning = page.get_by_role('status').filter(has_text='Notebook full')
+    expect(warning).to_contain_text('oldest')
+    instruments.click()
+    expect(warning).to_be_visible()
+    notebook.click()
+    note('sample 200')
+    expect(warning).to_contain_text('Earlier entries omitted: 1')
+    with page.expect_download() as download:
+        export.click()
+    full = json.loads(Path(download.value.path()).read_bytes())
+    saved = full['payload']
+    raw = json.dumps(saved, separators=(',', ':')).encode()
+    assert hashlib.sha256(raw).hexdigest() == full['sha256']
+    assert [e['summary'] for e in saved['events']] == ['sample ' + str(i) for i in range(1, 201)]
+    assert 'Earlier entries omitted: 1' in saved['source_notice']
+    clear.click()
+    expect(warning).to_have_count(0)
+    print('Notebook limit, omission notice, retained order and reset passed')
     page.evaluate('window.downloadClicks = 0')
     note('old')
     for action in ['clear', 'edit']:

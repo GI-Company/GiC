@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   Activity, ArrowRight, Atom, BookOpenText, CheckCircle2, CircleHelp,
   ClipboardList, Database, FileChartColumn, FileSearch, FlaskConical,
@@ -41,7 +41,7 @@ const descriptions: Record<StudioSection, string> = {
   optics: 'Generate illustrative optical frames and inspect synthetic packet outputs.',
   mass: 'Calculate a precursor isotope distribution from a molecular formula.',
   instrument: 'Inspect numeric CSV or JSONL data on this device without uploading the file.',
-  notebook: 'Review simulation records, imported-file provenance and session evidence.',
+  notebook: 'Save notebook snapshots to your account, reopen past runs and compare evidence.',
   projects: 'Read projects, experiments, campaign summaries and verified reports from a qualified private host.',
   laboratory: 'Prepare a review-ready, local laboratory pilot protocol without performing experiments.',
   desktop: 'See how the browser surface relates to the native Qt research workstations.',
@@ -59,10 +59,10 @@ const activeTools = studioModules.filter(m => cockpitSections.has(m.id));
 const isCockpit = (section: StudioSection): section is CockpitTab => cockpitSections.has(section);
 
 export default function VirtualLabStudio({
-  tier, accountState, accessToken, privateReaderEnabled, accessError,
+  tier, accountState, accessToken, privateReaderEnabled, accessError, markPrivate,
 }: {
   tier: StudioTier; accountState: AccountState; accessToken: string | null;
-  privateReaderEnabled: boolean; accessError?: string;
+  markPrivate: () => void; privateReaderEnabled: boolean; accessError?: string;
 }) {
   const [section, setSection] = useState<StudioSection>('overview');
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -70,16 +70,16 @@ export default function VirtualLabStudio({
   const paid = tier !== 'free' && accountState === 'allowed' && Boolean(accessToken);
   const role = accountState === 'allowed' ? tierNames[tier] : accountState === 'guest' ? 'Guest · Free'
     : accountState === 'free' ? 'GIC Free' : 'Free · Access unverified';
-  useEffect(() => {
-    // Research project names/metadata must not be included in behavioral analytics.
-    // Once a private view opens, remain opted out during this lab session.
-    if (section === 'projects') setWorkspaceAnalytics(false);
-  }, [section]);
-
   const open = useCallback((sectionId: StudioSection) => {
+    // Stop recording before rendering any private content.
+    if (sectionId === 'notebook' || sectionId === 'projects') {
+      markPrivate();
+      if (sectionId === 'projects') setWorkspaceAnalytics(false);
+      else setWorkspaceAnalytics(null);
+    }
     setSection(sectionId);
     setMobileMenu(false);
-  }, []);
+  }, [markPrivate]);
   const explanation = (state: StudioAvailability) => state === 'upgrade'
     ? section === 'laboratory'
       ? 'This local protocol planner is reserved for an active VirtualLab Laboratory subscription. Existing general GIC plans still have their previously supported scientific cockpit access.'
@@ -202,7 +202,7 @@ export default function VirtualLabStudio({
                 {[
                   ['Browser calculation','Available','Free numerical parameter sweep, plus the qualified paid simulations.'],
                   ['Research navigation','Available','Shared light-mode navigation around supported browser tools.'],
-                  ['Evidence and imports','Available','Session notebook, calculated spectra and local numeric file inspection for paid users.'],
+                  ['Evidence and imports','Available','Saved notebook snapshots, calculated spectra and local numeric file inspection for paid users.'],
                   ['Hosted ResearchEngine','Private gate','Requires a separately qualified host and explicit project permissions.'],
                   ['Desktop pairing and sync','Not connected','No silent local-file transfer, shared database or desktop pairing.'],
                   ['Native instruments and signed builds','Desktop qualification','Requires supported hardware, OS acceptance and independently reviewed installers.'],
