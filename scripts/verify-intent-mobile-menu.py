@@ -17,6 +17,8 @@ def check(browser, width, height):
     def availability(route):
         if route.request.method == 'GET':
             route.fulfill(json={'models': ['fast']})
+        elif route.request.post_data_json['message'] == 'Incomplete reply':
+            route.fulfill(json={'session_id': 'fixture'})
         elif route.request.post_data_json['message'] == 'Uncertain request':
             route.fulfill(status=503, json={'error': 'Quota unavailable'})
         else:
@@ -94,6 +96,11 @@ def check(browser, width, height):
     expect(sidebar.get_by_text('Balance unknown', exact=True)).to_be_visible()
     expect(sidebar.get_by_role('meter')).to_have_count(0)
     expect(composer).to_have_value('Uncertain request')
+    composer.fill('Incomplete reply')
+    page.get_by_role('button', name='Send message').click()
+    expect(page.get_by_text('LooseMouth returned an incomplete response.', exact=False)).to_be_visible()
+    expect(composer).to_have_value('Incomplete reply')
+    expect(sidebar.get_by_role('meter')).to_have_count(0)
     context.close()
     print(f'Passed keyboard, touch, desktop resize and draft checks at {width} × {height}')
 

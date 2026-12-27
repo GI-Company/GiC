@@ -291,7 +291,8 @@ test('INTENT reuses the pending key across network errors, server errors and dup
     ids.push(init.headers['Idempotency-Key']);
     if (ids.length === 1) throw Error('offline');
     if (ids.length === 2) return new Response('{');
-    return Response.json({}, {status:[0, 0, 0, 503, 409, 200, 503, 200][ids.length]});
+    const status = [0, 0, 0, 503, 409, 200, 503, 200][ids.length];
+    return Response.json(status === 200 ? {answer:'OK', session_id:'fixture'} : {}, {status});
   }).createIntentSender();
   await assert.rejects(sender.post('one'));
   await assert.rejects(sender.post('one'));
@@ -539,7 +540,8 @@ test('a successful retry releases the key for the next intentional submission', 
   const ids = [];
   const sender = load('lib/intent-request.ts', {}, async (_, init) => {
     ids.push(init.headers['Idempotency-Key']);
-    return Response.json({}, {status:[503, 429, 200, 200][ids.length - 1]});
+    const status = [503, 429, 200, 200][ids.length - 1];
+    return Response.json(status === 200 ? {answer:'OK', session_id:'fixture'} : {}, {status});
   }).createIntentSender();
   for (let i = 0; i < 4; i++) await sender.post('same');
   assert.equal(new Set(ids.slice(0, 3)).size, 1);
@@ -585,4 +587,20 @@ test('workspace provider failure reports the confirmed allowance without retryin
   assert.equal(result.headers.get('x-ratelimit-remaining'), '72');
   assert.equal(result.headers.get('x-ratelimit-limit'), '100');
   assert.equal(result.headers.get('x-ratelimit-reset'), '2030-01-01T00:00:00Z');
+});
+
+test('incomplete JSON successes cannot settle a pending INTENT claim', async () => {
+  const ids = [];
+  const valid = { answer: 'Confirmed', session_id: 'fixture' };
+  const replies = [null, {}, { ...valid, answer: 42 }, { ...valid, answer: '  ' },
+    { ...valid, session_id: null }, { ...valid, session_id: '' }];
+  const sender = load('lib/intent-request.ts', {}, async (_, init) => {
+    ids.push(init.headers['Idempotency-Key']);
+    return Response.json(replies.length ? replies.shift() : valid);
+  }).createIntentSender();
+  while (replies.length) await assert.rejects(sender.post('same'), /incomplete response/i);
+  assert.equal((await sender.post('same')).data.answer, valid.answer);
+  assert.equal(new Set(ids).size, 1);
+  await sender.post('same');
+  assert.notEqual(ids.at(-1), ids[0]);
 });

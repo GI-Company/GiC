@@ -18,6 +18,12 @@ export function createIntentSender() {
         body,
       });
       const data = await response.json();
+      // A parseable 2xx can still be incomplete after a committed claim.
+      // Let the composer restore the draft and retain the key for a manual retry.
+      if (response.ok && (typeof data?.answer !== 'string' || !data.answer.trim()
+        || typeof data.session_id !== 'string' || !data.session_id.trim())) {
+        throw new Error('LooseMouth returned an incomplete response. This request may have counted toward your limit.');
+      }
       // A rejection on retry says nothing about whether the earlier attempt
       // spent quota. Only a successful response settles an unresolved retry.
       const initialRejection = !retry && response.status >= 400 && response.status < 500
