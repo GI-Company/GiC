@@ -179,6 +179,7 @@ export default function IntentClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
+  const [reportedLimit, setReportedLimit] = useState<number | null>(null);
   const [billing,setBilling]=useState<BillingStatus>({authenticated:Boolean(accessToken),tier:'free',limit:accessToken?10:5,workbench:'none'});
   const [billingReady, setBillingReady] = useState(!accessToken);
   const [privacyReady, setPrivacyReady] = useState(!accountUserId);
@@ -417,6 +418,9 @@ export default function IntentClient({
         if (billingTierRef.current !== data.tier) {
           billingTierRef.current = data.tier;
           setQuotaRemaining(null);
+          setReportedLimit(null);
+          setQuotaResetAt(null);
+          setUpgradeNotice(false);
         }
         setBilling(data);
         setBillingReady(true);
@@ -551,10 +555,16 @@ export default function IntentClient({
       if (!isCurrent()) return;
       const remaining = response.headers.get('X-RateLimit-Remaining');
       const reset = response.headers.get('X-RateLimit-Reset');
-      if (!researchMode && remaining != null && Number.isFinite(Number(remaining))) {
+      if (!researchMode && remaining !== null && /^\d+$/.test(remaining)) {
         const count = Number(remaining);
-        setQuotaRemaining(count);
-        setUpgradeNotice(Boolean(accessToken) && billing.tier === 'free' && count <= 5 && shouldShowUpgradeNotice());
+        // The plan can change in another tab. Pair the balance with its response limit.
+        const limit = Number(response.headers.get('X-RateLimit-Limit'));
+        const confirmedLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+        const maximum = confirmedLimit ?? billing.limit;
+        const valid = Number.isSafeInteger(count) && count <= maximum;
+        setReportedLimit(confirmedLimit);
+        setQuotaRemaining(valid ? count : null);
+        setUpgradeNotice(valid && maximum === billing.limit && Boolean(accessToken) && billing.tier === 'free' && count <= 5 && shouldShowUpgradeNotice());
       }
       if (!researchMode && reset) setQuotaResetAt(reset);
 
@@ -827,6 +837,8 @@ export default function IntentClient({
     }
   }
 
+  const allowance = reportedLimit ?? billing.limit;
+  const period = accessToken ? 'hour' : '30 days';
   const resetLabel = quotaResetAt
     ? new Date(quotaResetAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : null;
@@ -1037,14 +1049,14 @@ export default function IntentClient({
                 </div>
                 {quotaRemaining !== null && billingReady && (
                   <div role="meter" aria-label="Requests remaining" aria-valuemin={0}
-                    aria-valuemax={billing.limit} aria-valuenow={quotaRemaining}
+                    aria-valuemax={allowance} aria-valuenow={quotaRemaining}
                     className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-100">
                     <div className="h-full rounded-full bg-blue-600 transition-all"
-                      style={{ width: `${Math.max(0, Math.min(100, quotaRemaining / billing.limit * 100))}%` }} />
+                      style={{ width: `${Math.max(0, Math.min(100, quotaRemaining / allowance * 100))}%` }} />
                   </div>
                 )}
                 {billingReady && <p className="mt-3 text-[11px] text-slate-500">
-                  {billing.limit} requests / hour{resetLabel ? ` · resets around ${resetLabel}` : ''}
+                  {allowance} requests / {period}{resetLabel ? ` · resets around ${resetLabel}` : ''}
                 </p>}
               </div>
             </div>
@@ -1295,7 +1307,7 @@ export default function IntentClient({
                 <div className="mt-6 flex items-center justify-between">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Recent sessions</p>
                   {billingReady && <span className="text-[10px] text-slate-500">
-                    {quotaRemaining === null ? `${billing.limit} / hour` : `${quotaRemaining} / ${billing.limit} left`}
+                    {quotaRemaining === null ? `${allowance} / ${period}` : `${quotaRemaining} / ${allowance} left`}
                   </span>}
                 </div>
 

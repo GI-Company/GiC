@@ -13,12 +13,13 @@ def check(browser, width, height):
     context.route('**/*', lambda route: route.continue_() if (
         route.request.method == 'GET' and route.request.url.startswith(ORIGIN + '/')
     ) else route.abort())
+
     def availability(route):
         if route.request.method == 'GET':
             route.fulfill(json={'models': ['fast']})
         else:
             route.fulfill(json={'answer': 'Local response', 'mode': 'fast', 'session_id': 'fixture'},
-                          headers={'X-RateLimit-Remaining': '2'})
+                          headers={'X-RateLimit-Remaining': '2', 'X-RateLimit-Limit': '5'})
 
     context.route(ORIGIN + '/api/intent', availability)
     page = context.new_page()
@@ -38,7 +39,7 @@ def check(browser, width, height):
     opener.press('Enter')
     expect(close).to_be_focused()
     expect(menu).to_be_visible()
-    expect(menu.get_by_text('5 / hour', exact=True)).to_be_visible()
+    expect(menu.get_by_text('5 / 30 days', exact=True)).to_be_visible()
     # Covered controls must be inert, even to programmatic focus.
     composer.focus()
     expect(close).to_be_focused()
@@ -89,10 +90,49 @@ def check(browser, width, height):
     print(f'Passed keyboard, touch, desktop resize and draft checks at {width} × {height}')
 
 
+def check_changed_plan(browser):
+    context = browser.new_context(service_workers='block')
+    context.add_init_script('''localStorage.setItem('gic-loosemouth-session', JSON.stringify({
+        access_token:'fixture', refresh_token:'fixture', expires_at:Date.now()/1000+3600,
+        user:{id:'local-user'}
+    }))''')
+
+    def intercept(route):
+        request = route.request
+        if request.url == ORIGIN + '/api/billing/status':
+            route.fulfill(json={'authenticated': True, 'tier': 'free', 'limit': 10, 'workbench': 'none'})
+        elif request.url == ORIGIN + '/api/intent':
+            if request.method == 'GET':
+                route.fulfill(json={'models': ['fast']})
+            else:
+                route.fulfill(json={'answer': 'Test', 'mode': 'fast', 'session_id': 'fixture'},
+                              headers={'X-RateLimit-Limit': '100', 'X-RateLimit-Remaining': '99'})
+        elif request.method == 'GET' and request.url.startswith(ORIGIN + '/_next/'):
+            route.continue_()
+        elif request.url == ORIGIN + '/intent' and request.method == 'GET':
+            route.continue_()
+        else:
+            route.abort()
+
+    context.route('**/*', intercept)
+    page = context.new_page()
+    page.goto(ORIGIN + '/intent')
+    sidebar = page.get_by_role('complementary', name='Workspace sidebar')
+    expect(sidebar.get_by_text('10 requests / hour')).to_be_visible()
+    page.get_by_placeholder('Message LooseMouth…').fill('Local test')
+    page.get_by_role('button', name='Send message').click()
+    meter = sidebar.get_by_role('meter')
+    expect(meter).to_have_attribute('aria-valuemax', '100')
+    expect(meter).to_have_attribute('aria-valuenow', '99')
+    expect(sidebar.get_by_text('100 requests / hour')).to_be_visible()
+    context.close()
+
+
 if __name__ == '__main__':
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         try:
+            check_changed_plan(browser)
             check(browser, 390, 844)
             check(browser, 320, 568)
         finally:
