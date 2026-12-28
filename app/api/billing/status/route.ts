@@ -6,7 +6,13 @@ export const runtime = 'nodejs';
 const headers = { 'Cache-Control': 'no-store' };
 const entitlementFields = 'tier,subscription_status,current_period_end,cancel_at_period_end,trial_started_at,trial_end';
 
-function unavailable() {
+// Stripe subscription statuses persisted by the billing webhook.
+const subscriptionStatuses = new Set([
+  'active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused',
+]);
+
+function unavailable(reason: string) {
+  console.warn('loosemouth_billing_status_unavailable', reason);
   return NextResponse.json({ error: 'Subscription status unavailable.' }, { status: 503, headers });
 }
 
@@ -26,12 +32,12 @@ export async function GET(req: NextRequest) {
     if (identity.status === 401 || identity.status === 403) {
       return NextResponse.json({ error: 'Sign in again to verify your plan.' }, { status: 401, headers });
     }
-    if (!identity.ok) return unavailable();
+    if (!identity.ok) return unavailable('identity_http');
 
     const user = await identity.json();
-    if (typeof user?.id !== 'string' || !user.id.trim() || user.id.trim() !== user.id) return unavailable();
+    if (typeof user?.id !== 'string' || !user.id.trim() || user.id.trim() !== user.id) return unavailable('identity_payload');
     const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!secret) return unavailable();
+    if (!secret) return unavailable('configuration');
 
     const url = new URL('/rest/v1/loosemouth_billing_entitlements', SUPABASE_URL);
     url.searchParams.set('select', entitlementFields);
@@ -43,14 +49,15 @@ export async function GET(req: NextRequest) {
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) return unavailable();
+    if (!response.ok) return unavailable('entitlement_http');
 
     const rows = await response.json();
-    if (!Array.isArray(rows) || rows.length > 1) return unavailable();
+    if (!Array.isArray(rows) || rows.length > 1) return unavailable('entitlement_payload');
     const row = rows[0];
     if (rows.length && (!row || !['free', 'paid', 'enhanced'].includes(row.tier)
-      || !(row.subscription_status === null || typeof row.subscription_status === 'string'))) {
-      return unavailable();
+      || !(subscriptionStatuses.has(row.subscription_status)
+        || (row.tier === 'free' && row.subscription_status === null)))) {
+      return unavailable('entitlement_payload');
     }
 
     const active = row?.subscription_status === 'active' || row?.subscription_status === 'trialing';
@@ -65,7 +72,11 @@ export async function GET(req: NextRequest) {
       limit: tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 20,
       workbench: tier === 'enhanced' ? 'full' : tier === 'paid' ? 'reports' : 'none',
     }, { headers });
-  } catch {
-    return unavailable();
+  } catch (error) {
+    if (error instanceof SyntaxError) return unavailable('invalid_json');
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      return unavailable('timeout');
+    }
+    return unavailable('network');
   }
 }

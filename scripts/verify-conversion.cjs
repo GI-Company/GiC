@@ -656,6 +656,8 @@ test('billing status reports an outage without downgrading an authenticated user
     [Response.json({ id: 'fixture' }), new Response(null, { status: 503 })],
     [Response.json({ id: 'fixture' }), Response.json({ error: 'upstream failure' })],
     [Response.json({ id: 42 })],
+    [Response.json({ id: 'fixture' }), Response.json([{ tier: 'paid', subscription_status: null }])],
+    [Response.json({ id: 'fixture' }), Response.json([{ tier: 'paid', subscription_status: 'unknown' }])],
   ]) {
     let calls = 0;
     const { GET } = load('app/api/billing/status/route.ts',

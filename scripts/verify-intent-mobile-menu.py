@@ -90,18 +90,23 @@ def check(browser, width, height):
     print(f'Passed keyboard, touch, desktop resize and draft checks at {width} × {height}')
 
 
-def check_changed_plan(browser, unavailable=False):
+def check_changed_plan(browser, failure_status=None):
     context = browser.new_context(service_workers='block')
     context.add_init_script('''localStorage.setItem('gic-loosemouth-session', JSON.stringify({
         access_token:'fixture', refresh_token:'fixture', expires_at:Date.now()/1000+3600,
         user:{id:'local-user'}
     }))''')
 
+    billing_writes = []
+
     def intercept(route):
         request = route.request
+        if request.method == 'POST' and request.url.startswith(ORIGIN + '/api/billing/'):
+            billing_writes.append(request.url)
+            return route.abort()
         if request.url == ORIGIN + '/api/billing/status':
-            if unavailable:
-                return route.fulfill(status=503, json={'error': 'Subscription status unavailable.'})
+            if failure_status:
+                return route.fulfill(status=failure_status, json={'error': 'Subscription status unavailable.'})
             route.fulfill(json={'authenticated': True, 'tier': 'free', 'limit': 10, 'workbench': 'none'})
         elif request.url == ORIGIN + '/api/intent':
             if request.method == 'GET':
@@ -120,9 +125,13 @@ def check_changed_plan(browser, unavailable=False):
     page = context.new_page()
     page.goto(ORIGIN + '/intent')
     sidebar = page.get_by_role('complementary', name='Workspace sidebar')
-    if unavailable:
-        expect(page.get_by_role('status').filter(has_text='Your workspace plan could not be verified.')).to_be_visible()
+    if failure_status:
+        message = ('Sign out and sign in again' if failure_status == 401
+                   else 'Your workspace plan could not be verified.')
+        expect(page.get_by_role('status').filter(has_text=message)).to_be_visible()
         expect(sidebar.get_by_role('meter')).to_have_count(0)
+        expect(sidebar.get_by_text('Plan unverified', exact=True)).to_be_visible()
+        assert not billing_writes
         context.close()
         return
     expect(sidebar.get_by_text('10 requests / hour')).to_be_visible()
@@ -140,7 +149,8 @@ if __name__ == '__main__':
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         try:
             check_changed_plan(browser)
-            check_changed_plan(browser, unavailable=True)
+            check_changed_plan(browser, failure_status=503)
+            check_changed_plan(browser, failure_status=401)
             check(browser, 390, 844)
             check(browser, 320, 568)
         finally:
