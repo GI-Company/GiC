@@ -145,7 +145,8 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  async function importFile(file?:File){
   if(!file)return;
   const revision=++importRevision.current;
-  setInstrumentError('');setInstrument(null);setFileHash('');
+  // Replace the current dataset only after the new file has parsed and been hashed.
+  setInstrumentError('');
   try{
    if(file.size>2000000)throw new Error('Maximum supported file size is 2 MB.');
    const bytes=await file.arrayBuffer();
@@ -206,7 +207,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
       e.currentTarget.value='';
       void importFile(file);
      }}/></label>
-    {instrumentError&&<p role="alert" className="text-sm text-red-700">{instrumentError}</p>}
+    {instrumentError&&<p role="alert" className="text-sm text-red-700">{instrumentError}{instrument && ' Previous dataset still shown.'}</p>}
     {instrument&&<><p className="text-sm"><strong>{filename}</strong> · {instrument.readings.length} parsed readings · {instrument.rejected} rejected · {instrument.format}</p><p className="break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">SHA-256: {fileHash}</p><p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>UNKNOWN provenance:</strong> Fingerprints only verify identical file bytes. This is not verified physical measurement or a live Sensor Node connection.</p>
      <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full max-w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{first.channel} · {first.unit}</option>)}</select></label>
      {stats&&<dl aria-label="Series statistics" className="grid grid-cols-2 gap-2 sm:grid-cols-5">

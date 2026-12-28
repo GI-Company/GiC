@@ -36,6 +36,24 @@ def check(browser):
     selector.select_option(index=2)
     expect(stats.locator('dd')).to_have_text(['1', '-0', '-0', '-0', '0'])
 
+    digest = page.get_by_text('SHA-256:', exact=False)
+    previous_digest = digest.inner_text()
+    upload = page.get_by_label('Select numeric dataset')
+    upload.set_input_files(dict(name='invalid.csv', mimeType='text/csv',
+                                buffer=b'channel,value\na,invalid'))
+    alert = page.get_by_role('alert').filter(has_text='No valid')
+    expect(alert).to_be_visible()
+    expect(selector).to_have_value('2')
+    expect(stats.locator('dd')).to_have_text(['1', '-0', '-0', '-0', '0'])
+    expect(digest).to_have_text(previous_digest)
+    expect(alert).to_contain_text('Previous dataset still shown.')
+    upload.set_input_files(dict(name='replacement.csv', mimeType='text/csv',
+                                buffer=b'channel,value\nx,8\nx,10'))
+    expect(stats.locator('dd')).to_have_text(['2', '8', '10', '9', '1'])
+    expect(selector).to_have_value('0')
+    expect(digest).not_to_have_text(previous_digest)
+    expect(alert).to_have_count(0)
+
 
 if __name__ == '__main__':
     with sync_playwright() as pw:
