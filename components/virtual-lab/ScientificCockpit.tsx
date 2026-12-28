@@ -96,6 +96,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
  const [ledgerRevision,setLedgerRevision]=useState(0);
  const [formula,setFormula]=useState('C20H28O'),[charge,setCharge]=useState(1),[lastSpectrum,setSpectrum]=useState<MassSpectrum|null>(null),[massError,setMassError]=useState('');
  const importRevision=useRef(0);
+ const instrumentInput=useRef<HTMLInputElement>(null);
  const exportRevision=useRef(0);
  const [exportError,setExportError]=useState('');
  useEffect(()=>()=>{exportRevision.current++;},[]);
@@ -141,6 +142,15 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
   invalidateExport();
   sessionRevision.current++;
   setLedgerRevision(sessionRevision.current);
+ }
+ function removeInstrument(){
+  importRevision.current++;
+  setInstrument(null);
+  setFilename('');
+  setFileHash('');
+  setSeriesIndex(0);
+  setInstrumentError('');
+  instrumentInput.current?.focus();
  }
  async function importFile(file?:File){
   if(!file)return;
@@ -202,12 +212,16 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    </section>}
    {tab==='instrument'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <h3 className="flex items-center gap-2 text-lg font-semibold"><Microscope size={20}/> Instrument data inspector</h3><p className="text-sm text-slate-600">Load UTF-8 CSV or JSONL locally. Recognized columns include value, reading, intensity or voltage, with optional time/channel/unit. The original file stays here. You can choose to save parsed readings in the notebook.</p>
-    <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>{
+    <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-sm font-semibold">Select numeric dataset, up to 2 MB<input ref={instrumentInput} type="file" accept=".csv,.jsonl,text/csv,application/x-ndjson" className="mt-3 block w-full text-xs" onChange={e=>{
       const file=e.currentTarget.files?.[0];
       e.currentTarget.value='';
       void importFile(file);
      }}/></label>
     {instrumentError&&<p role="alert" className="text-sm text-red-700">{instrumentError}{instrument && ' Previous dataset still shown.'}</p>}
+    {instrument&&<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+     <button type="button" onClick={removeInstrument} className="min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Remove dataset from inspector</button>
+     <p className="text-sm text-slate-600">Notebook entries are kept.</p>
+    </div>}
     {instrument&&<><p className="text-sm"><strong>{filename}</strong> · {instrument.readings.length} parsed readings · {instrument.rejected} rejected · {instrument.format}</p><p className="break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">SHA-256: {fileHash}</p><p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>UNKNOWN provenance:</strong> Fingerprints only verify identical file bytes. This is not verified physical measurement or a live Sensor Node connection.</p>
      <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full max-w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{first.channel} · {first.unit}</option>)}</select></label>
      {stats&&<dl aria-label="Series statistics" className="grid grid-cols-2 gap-2 sm:grid-cols-5">

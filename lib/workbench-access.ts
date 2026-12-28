@@ -1,5 +1,6 @@
-import { consumeQuota } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
+import { consumeQuota } from '@/lib/inference-quota';
+import { parseLoosemouthEntitlementRows } from '@/lib/loosemouth-entitlements';
 import type { NextRequest } from 'next/server';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
 
@@ -36,4 +37,34 @@ export async function user(req: NextRequest) {
   }
 }
 
-export async function entitlement(userId:string){const secret=process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_SERVICE_ROLE_KEY;if(!secret)return null;try{const url=new URL('/rest/v1/loosemouth_billing_entitlements',SUPABASE_URL);url.searchParams.set('select','tier,subscription_status');url.searchParams.set('user_id',`eq.${userId}`);url.searchParams.set('limit','1');const r=await fetch(url,{headers:{apikey:secret,Authorization:`Bearer ${secret}`},cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)return null;const rows=await r.json() as Array<{tier?:string;subscription_status?:string}>;const row=rows[0];if(!row||!['active','trialing'].includes(row.subscription_status||''))return 'free' as const;return row.tier==='enhanced'?'enhanced' as const:row.tier==='paid'?'paid' as const:'free' as const;}catch{return null;}}
+function entitlementUnavailable(reason: string): null {
+  console.warn('loosemouth_workbench_entitlement_unavailable', reason);
+  return null;
+}
+
+export async function entitlement(userId: string): Promise<'free' | 'paid' | 'enhanced' | null> {
+  const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) return entitlementUnavailable('configuration');
+
+  try {
+    const url = new URL('/rest/v1/loosemouth_billing_entitlements', SUPABASE_URL);
+    url.searchParams.set('select', 'tier,subscription_status');
+    url.searchParams.set('user_id', `eq.${userId}`);
+    url.searchParams.set('limit', '1');
+    const response = await fetch(url, {
+      headers: { apikey: secret, Authorization: `Bearer ${secret}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return entitlementUnavailable('upstream_http');
+    const row = parseLoosemouthEntitlementRows(await response.json());
+    if (row === undefined) return entitlementUnavailable('invalid_payload');
+    return row?.subscription_status === 'active' || row?.subscription_status === 'trialing' ? row.tier : 'free';
+  } catch (error) {
+    if (error instanceof SyntaxError) return entitlementUnavailable('invalid_json');
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      return entitlementUnavailable('timeout');
+    }
+    return entitlementUnavailable('lookup_failed');
+  }
+}

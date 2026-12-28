@@ -14,11 +14,9 @@ export default function BitVisionCellEmbed() {
   const measure = useCallback(() => {
     const doc = frameRef.current?.contentDocument;
     if (!doc?.body) return;
-    const next = Math.max(
-      doc.documentElement.scrollHeight,
-      doc.body.scrollHeight,
-      doc.body.offsetHeight,
-    );
+    // The root scroll height is at least the iframe viewport height.
+    // Measure the body box so the frame can shrink after a responsive reflow.
+    const next = doc.body.offsetHeight;
     if (Number.isFinite(next) && next >= MIN_HEIGHT && next <= MAX_HEIGHT) {
       setHeight((current) => Math.abs(current - next) > 3 ? Math.ceil(next + 2) : current);
     }

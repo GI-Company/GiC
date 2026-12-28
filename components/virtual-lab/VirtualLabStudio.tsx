@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity, ArrowRight, Atom, BookOpenText, CheckCircle2, CircleHelp,
   ClipboardList, Database, FileChartColumn, FileSearch, FlaskConical,
@@ -64,8 +64,13 @@ export default function VirtualLabStudio({
   tier: StudioTier; accountState: AccountState; accessToken: string | null;
   markPrivate: () => void; privateReaderEnabled: boolean; accessError?: string;
 }) {
-  const [section, setSection] = useState<StudioSection>('overview');
+  const [selection, setSelection] = useState<{ section: StudioSection } | null>(null);
+  const section = selection?.section ?? 'overview';
   const [mobileMenu, setMobileMenu] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (selection) heading.current?.focus();
+  }, [selection]);
   const availability = studioAvailability(tier, section, privateReaderEnabled);
   const paid = tier !== 'free' && accountState === 'allowed' && Boolean(accessToken);
   const role = accountState === 'allowed' ? tierNames[tier] : accountState === 'guest' ? 'Guest · Free'
@@ -77,7 +82,7 @@ export default function VirtualLabStudio({
       if (sectionId === 'projects') setWorkspaceAnalytics(false);
       else setWorkspaceAnalytics(null);
     }
-    setSection(sectionId);
+    setSelection({section:sectionId});
     setMobileMenu(false);
   }, [markPrivate]);
   const explanation = (state: StudioAvailability) => state === 'upgrade'
@@ -134,10 +139,10 @@ export default function VirtualLabStudio({
           </div>
         </aside>
 
-        <main className="min-w-0 space-y-5">
+        <section aria-labelledby="virtual-lab-workspace-heading" className="min-w-0 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm sm:px-7">
             <div><p className="text-[11px] font-semibold uppercase tracking-[.16em] text-blue-700">VirtualLab / {tierNames[tier]}</p>
-              <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{title[section]}</h1>
+              <h1 id="virtual-lab-workspace-heading" ref={heading} tabIndex={-1} className="mt-1 scroll-mt-24 text-2xl font-semibold tracking-tight sm:text-3xl">{title[section]}</h1>
               <p className="mt-2 max-w-3xl text-sm text-slate-600">{descriptions[section]}</p>
             </div>
             {section !== 'overview' && <button type="button" onClick={()=>open('overview')} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-blue-800">Back to overview</button>}
@@ -231,7 +236,7 @@ export default function VirtualLabStudio({
             <div className="flex items-start gap-2"><CircleHelp size={17} className="mt-0.5 shrink-0"/> Imported data and outputs keep their actual epistemic status.</div>
             <div className="flex items-start gap-2"><CheckCircle2 size={17} className="mt-0.5 shrink-0"/> Unavailable features are never simulated as active backend services.</div>
           </footer>
-        </main>
+        </section>
       </div>
     </div>
   </div>;
