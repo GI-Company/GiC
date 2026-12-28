@@ -69,6 +69,8 @@ def check(browser):
 
     page.get_by_role('button', name='Reset').dispatch_event('click')
     page.evaluate("window.pending[2].reject(new Error('fixture stale failure'))")
+    expect(page.locator('#event')).to_have_text('checkpoint evaluating new infection')
+    expect(page.locator('#backend')).to_have_text('WebGPU inference')
     page.evaluate('window.advanceFrame()')
     assert page.evaluate('window.pending.length') == 4
     expect(page.get_by_role('button', name='Pause')).to_be_visible()
@@ -76,7 +78,27 @@ def check(browser):
 
     page.evaluate('window.finishPolicy(3)')
     expect(page.locator('#stepText')).to_have_text('Step 1 / 100')
-    print('PASS reset and pause discard old results, and fresh results advance the episode')
+    page.evaluate('window.advanceFrame()')
+    assert page.evaluate('window.pending.length') == 5
+    page.evaluate("window.pending[4].reject(new Error('fixture current failure'))")
+    expect(page.locator('#backend')).to_have_text('runtime error')
+    expect(page.locator('#play')).to_have_text('Play')
+    page.evaluate('window.advanceFrame()')
+    assert page.evaluate('window.pending.length') == 5
+    page.get_by_role('button', name='Play').dispatch_event('click')
+    page.evaluate('window.advanceFrame()')
+    assert page.evaluate('window.pending.length') == 6
+    page.get_by_role('button', name='Pause').dispatch_event('click')
+    page.evaluate('window.finishPolicy(5)')
+    expect(page.locator('#backend')).to_have_text('WebGPU inference')
+    expect(page.locator('#stepText')).to_have_text('Step 1 / 100')
+
+    page.get_by_role('button', name='Play').dispatch_event('click')
+    page.evaluate('window.advanceFrame()')
+    assert page.evaluate('window.pending.length') == 7
+    page.evaluate('window.finishPolicy(6)')
+    expect(page.locator('#stepText')).to_have_text('Step 2 / 100')
+    print('PASS stale results are discarded and playback recovers from a current error')
 
 
 if __name__ == '__main__':
