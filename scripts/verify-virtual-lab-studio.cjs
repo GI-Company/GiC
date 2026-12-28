@@ -115,3 +115,9 @@ test('sitemap covers every public static lab page and excludes private research'
     if (entry === 'research') assert.match(source, /index: false, follow: false/);
   }
 });
+
+test('sitemap omits modification times without verified page-level dates', () => {
+  for (const entry of load('app/sitemap.ts').default()) {
+    assert.equal(entry.lastModified, undefined, entry.url);
+  }
+});
