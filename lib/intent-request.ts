@@ -1,3 +1,11 @@
+function hasValidSources(sources: unknown) {
+  if (sources === undefined) return true;
+  return Array.isArray(sources) && sources.every(source =>
+    source && typeof source === 'object' &&
+    typeof source.title === 'string' && typeof source.url === 'string' &&
+    typeof source.snippet === 'string' && typeof source.date === 'string');
+}
+
 // Keep one unresolved submission in memory for this workspace only. Never
 // automatically resend or persist prompts, credentials or attachment data.
 export function createIntentSender() {
@@ -21,7 +29,8 @@ export function createIntentSender() {
       // A parseable 2xx can still be incomplete after a committed claim.
       // Let the composer restore the draft and retain the key for a manual retry.
       if (response.ok && (typeof data?.answer !== 'string' || !data.answer.trim()
-        || typeof data.session_id !== 'string' || !data.session_id.trim())) {
+        || typeof data.session_id !== 'string' || !data.session_id.trim()
+        || !hasValidSources(data.sources))) {
         throw new Error('LooseMouth returned an incomplete response. This request may have counted toward your limit.');
       }
       // A rejection on retry says nothing about whether the earlier attempt

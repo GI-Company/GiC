@@ -18,7 +18,7 @@ def check(browser, width, height):
         if route.request.method == 'GET':
             route.fulfill(json={'models': ['fast']})
         elif route.request.post_data_json['message'] == 'Incomplete reply':
-            route.fulfill(json={'session_id': 'fixture'})
+            route.fulfill(json={'session_id': 'fixture', 'answer': 'Mock reply', 'sources': [None]})
         elif route.request.post_data_json['message'] == 'Uncertain request':
             route.fulfill(status=503, json={'error': 'Quota unavailable'})
         else:

@@ -591,9 +591,12 @@ test('workspace provider failure reports the confirmed allowance without retryin
 
 test('incomplete JSON successes cannot settle a pending INTENT claim', async () => {
   const ids = [];
-  const valid = { answer: 'Confirmed', session_id: 'fixture' };
+  const valid = { answer: 'Confirmed', session_id: 'fixture',
+    sources: [{ title: 'Fixture', url: 'https://example.test/', snippet: '', date: '' }] };
   const replies = [null, {}, { ...valid, answer: 42 }, { ...valid, answer: '  ' },
-    { ...valid, session_id: null }, { ...valid, session_id: '' }];
+    { ...valid, session_id: null }, { ...valid, session_id: '' },
+    { ...valid, sources: { length: 1 } }, { ...valid, sources: [null] },
+    { ...valid, sources: [{ ...valid.sources[0], title: {} }] }];
   const sender = load('lib/intent-request.ts', {}, async (_, init) => {
     ids.push(init.headers['Idempotency-Key']);
     return Response.json(replies.length ? replies.shift() : valid);
