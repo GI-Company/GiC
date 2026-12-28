@@ -47,12 +47,26 @@ def check(browser):
     expect(stats.locator('dd')).to_have_text(['1', '-0', '-0', '-0', '0'])
     expect(digest).to_have_text(previous_digest)
     expect(alert).to_contain_text('Previous dataset still shown.')
+    page.evaluate('''() => {
+        const uuid = crypto.randomUUID;
+        crypto.randomUUID = () => {
+            crypto.randomUUID = uuid;
+            throw new Error('Notebook entry failed.');
+        };
+    }''')
+    upload.set_input_files(dict(name='unrecorded.csv', mimeType='text/csv',
+                                buffer=b'channel,value\nx,6'))
+    expect(page.get_by_role('alert').filter(has_text='Notebook entry failed.')).to_contain_text(
+        'Previous dataset still shown.'
+    )
+    expect(selector).to_have_value('2')
+    expect(digest).to_have_text(previous_digest)
     upload.set_input_files(dict(name='replacement.csv', mimeType='text/csv',
                                 buffer=b'channel,value\nx,8\nx,10'))
     expect(stats.locator('dd')).to_have_text(['2', '8', '10', '9', '1'])
     expect(selector).to_have_value('0')
     expect(digest).not_to_have_text(previous_digest)
-    expect(alert).to_have_count(0)
+    expect(page.get_by_role('alert').filter(has_text='Previous dataset still shown.')).to_have_count(0)
 
 
 if __name__ == '__main__':

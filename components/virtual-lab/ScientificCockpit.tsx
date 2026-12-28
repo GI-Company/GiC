@@ -154,8 +154,8 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
    const parsed=parseInstrumentBytes(bytes,file.name);
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
    if(revision!==importRevision.current)return;
-   setInstrument(parsed);setFilename(file.name);setFileHash(hash);setSeriesIndex(0);
    record('Instrument import','UNKNOWN',file.name+' · '+parsed.readings.length+' readings · '+parsed.rejected+' rejected',{filename:file.name,sha256:hash,format:parsed.format,channels:parsed.channels,units:parsed.units,count:parsed.readings.length});
+   setInstrument(parsed);setFilename(file.name);setFileHash(hash);setSeriesIndex(0);
   }catch(error){if(revision===importRevision.current)setInstrumentError(error instanceof Error?error.message:'Import failed.');}
  }
  async function notebookExport(){
