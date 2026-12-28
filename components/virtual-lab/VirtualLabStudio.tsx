@@ -64,15 +64,13 @@ export default function VirtualLabStudio({
   tier: StudioTier; accountState: AccountState; accessToken: string | null;
   markPrivate: () => void; privateReaderEnabled: boolean; accessError?: string;
 }) {
-  const [section, setSection] = useState<StudioSection>('overview');
+  const [selection, setSelection] = useState<{ section: StudioSection } | null>(null);
+  const section = selection?.section ?? 'overview';
   const [mobileMenu, setMobileMenu] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const focusRequested = useRef(false);
   useEffect(() => {
-    if (!focusRequested.current) return;
-    focusRequested.current = false;
-    heading.current?.focus();
-  }, [section]);
+    if (selection) heading.current?.focus();
+  }, [selection]);
   const availability = studioAvailability(tier, section, privateReaderEnabled);
   const paid = tier !== 'free' && accountState === 'allowed' && Boolean(accessToken);
   const role = accountState === 'allowed' ? tierNames[tier] : accountState === 'guest' ? 'Guest · Free'
@@ -84,13 +82,9 @@ export default function VirtualLabStudio({
       if (sectionId === 'projects') setWorkspaceAnalytics(false);
       else setWorkspaceAnalytics(null);
     }
-    if (sectionId === section) heading.current?.focus();
-    else {
-      focusRequested.current = true;
-      setSection(sectionId);
-    }
+    setSelection({section:sectionId});
     setMobileMenu(false);
-  }, [markPrivate, section]);
+  }, [markPrivate]);
   const explanation = (state: StudioAvailability) => state === 'upgrade'
     ? section === 'laboratory'
       ? 'This local protocol planner is reserved for an active VirtualLab Laboratory subscription. Existing general GIC plans still have their previously supported scientific cockpit access.'

@@ -59,6 +59,11 @@ def check(browser):
     page.goto(LAB + LINK + '4')
     expect(heading).to_be_visible()
     expect(gain).to_have_value('4')
+    page.get_by_role('navigation', name='VirtualLab scientific workspaces').get_by_role(
+        'button', name='File analysis'
+    ).press('Enter')
+    expect(page.get_by_role('heading', name='Local instrument data analysis')).to_be_focused()
+    expect(heading).to_be_hidden()
     page.reload()
     expect(heading).to_be_visible()
     expect(gain).to_have_value('4')
