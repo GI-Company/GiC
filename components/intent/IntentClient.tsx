@@ -106,7 +106,7 @@ const suggestions = [
   'Summarize GIC\'s private AI architecture.',
 ];
 
-async function optimizeImageFile(file: File) {
+async function optimizeImageFile(file: File, signal: AbortSignal) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('Use a JPEG, PNG, or WebP image.');
   }
@@ -116,18 +116,28 @@ async function optimizeImageFile(file: File) {
 
   const source = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
+    signal.addEventListener('abort', () => {
+      reader.abort();
+      reject(signal.reason);
+    }, { once: true });
     reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Image could not be read.'));
     reader.onerror = () => reject(new Error('Image could not be read.'));
     reader.readAsDataURL(file);
   });
 
+  signal.throwIfAborted();
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const next = new window.Image();
+    signal.addEventListener('abort', () => {
+      next.removeAttribute('src');
+      reject(signal.reason);
+    }, { once: true });
     next.onload = () => resolve(next);
     next.onerror = () => reject(new Error('Image could not be decoded.'));
     next.src = source;
   });
 
+  signal.throwIfAborted();
   const maxSide = 1600;
   const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement('canvas');
@@ -165,7 +175,7 @@ export default function IntentClient({
     catch { /* Storage restrictions must not block chat. */ }
   }, []);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [search, setSearch] = useState(false);
+  const [searchPreference, setSearch] = useState(false);
   const [searchDepth, setSearchDepth] = useState<'quick' | 'deep'>('quick');
   const [dataCollectionEnabled, setDataCollectionEnabled] = useState(true);
   const [model, setModel] = useState<'fast' | 'medium' | 'enhanced'>('fast');
@@ -210,7 +220,8 @@ export default function IntentClient({
   const sessionRevision = useRef(0);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const imageRevision = useRef(0);
+  const imageTask = useRef<AbortController | null>(null);
+  useEffect(() => () => imageTask.current?.abort(), []);
   const [preparingImage, setPreparingImage] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const hasSentRef = useRef(false);
@@ -513,6 +524,9 @@ export default function IntentClient({
   }, [billingReady, privacyReady, effectiveDataCollectionEnabled]);
 
   const researchMode = researchAgent !== 'off';
+  const workspaceMode = workspaceAgent && billing.tier !== 'free';
+  const searchBlocked = preparingImage || Boolean(imageAttachment) || workspaceMode;
+  const search = !searchBlocked && searchPreference;
   const canSend = !preparingImage && (researchMode
     ? Boolean(accessToken && billingReady && billing.tier !== 'free')
     : availabilityChecked && availableModes.includes(model));
@@ -676,29 +690,35 @@ export default function IntentClient({
   }
 
   function clearImage() {
-    imageRevision.current++;
+    imageTask.current?.abort();
+    imageTask.current = null;
     setPreparingImage(false);
     setImageAttachment(null);
   }
 
   async function attachImage(file: File | null) {
-    if (!file || busy || researchMode || !multimodal) return;
+    if (!file || busy || researchMode || workspaceMode || !multimodal) return;
     // A slow decode must never follow a session change or replace a newer file.
-    const revision = ++imageRevision.current;
+    imageTask.current?.abort();
+    const task = new AbortController();
+    imageTask.current = task;
     if (imageInputRef.current) imageInputRef.current.value = '';
     setPreparingImage(true);
     setImageAttachment(null);
     setError('');
     try {
-      const dataUrl = await optimizeImageFile(file);
-      if (revision !== imageRevision.current) return;
+      const dataUrl = await optimizeImageFile(file, task.signal);
+      if (task.signal.aborted) return;
       setImageAttachment({ name: file.name.slice(0, 180), dataUrl });
       setSearch(false);
     } catch (cause) {
-      if (revision !== imageRevision.current) return;
+      if (task.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Image could not be attached.');
     } finally {
-      if (revision === imageRevision.current) setPreparingImage(false);
+      if (imageTask.current === task && !task.signal.aborted) {
+        imageTask.current = null;
+        setPreparingImage(false);
+      }
     }
   }
 
@@ -1254,6 +1274,7 @@ export default function IntentClient({
                         <input
                           type="checkbox"
                           checked={search}
+                          disabled={searchBlocked}
                           onChange={(event) => {
                             const next = event.target.checked;
                             setSearch(next);
@@ -1734,9 +1755,9 @@ export default function IntentClient({
                       <button
                         type="button"
                         onClick={() => imageInputRef.current?.click()}
-                        disabled={busy || researchMode || !multimodal}
+                        disabled={busy || researchMode || workspaceMode || !multimodal}
                         className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-50 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40"
-                        title={researchMode ? 'Research agents support text only' : multimodal ? 'Attach an image' : 'Vision model is currently unavailable'}
+                        title={workspaceMode ? 'Turn off Workspace agent to attach an image' : researchMode ? 'Research agents support text only' : multimodal ? 'Attach an image' : 'Vision model is currently unavailable'}
                         aria-label="Attach image"
                       >
                         <ImagePlus size={16} />
@@ -1748,7 +1769,7 @@ export default function IntentClient({
                           <input
                             type="checkbox"
                             checked={search}
-                            disabled={preparingImage || Boolean(imageAttachment)}
+                            disabled={searchBlocked}
                             onChange={(event) => {
                               const next = event.target.checked;
                               setSearch(next);

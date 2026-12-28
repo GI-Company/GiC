@@ -14,12 +14,20 @@ def check(browser):
             return route.abort()
         if route.request.url == ORIGIN + '/api/intent':
             return route.fulfill(json={'models': ['fast'], 'multimodal': True})
+        if route.request.url == ORIGIN + '/api/billing/status':
+            return route.fulfill(json={'authenticated': True, 'tier': 'paid', 'limit': 100, 'workbench': 'paid'})
         route.continue_()
 
     page.route('**/*', intercept)
     page.goto(ORIGIN + '/intent', wait_until='networkidle', timeout=90000)
     expect(page.get_by_role('button', name='Attach image')).to_be_enabled()
     page.evaluate("""() => {
+        const abort = FileReader.prototype.abort;
+        window.aborts = 0;
+        FileReader.prototype.abort = function() {
+            window.aborts++;
+            return abort.call(this);
+        };
         const read = FileReader.prototype.readAsDataURL;
         FileReader.prototype.readAsDataURL = function(file) {
             if (file.name === 'slow.png') window.finishRead = () => read.call(this, file);
@@ -40,7 +48,7 @@ def check(browser):
 
     def finish(count):
         page.evaluate('window.finishRead()')
-        page.wait_for_function('n => window.encodes === n', arg=count)
+        assert page.evaluate('window.aborts') == count
         page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
 
     choose('slow.png')
@@ -53,15 +61,33 @@ def check(browser):
     expect(send).to_be_disabled()
     choose('latest.png')
     expect(page.get_by_text('latest.png', exact=True)).to_be_visible()
-    finish(3)
+    finish(2)
     expect(page.get_by_text('latest.png', exact=True)).to_be_visible()
     expect(send).to_be_enabled()
+    assert page.evaluate('window.encodes') == 1
+    expect(page.get_by_role('checkbox', name='Web', exact=True)).to_be_disabled()
+    page.get_by_role('button', name='Open sessions and settings').click()
+    expect(page.get_by_role('checkbox', name='Web research')).to_be_disabled()
+    page.get_by_role('button', name='Close menu', exact=True).click()
     choose('slow.png')
     expect(send).to_be_disabled()
     page.get_by_role('button', name='Remove attached image').click()
-    finish(4)
+    finish(3)
+    assert page.evaluate('window.encodes') == 1
     expect(page.get_by_role('button', name='Remove attached image')).to_have_count(0)
     expect(send).to_be_enabled()
+
+    page.add_init_script('''localStorage.setItem('gic-loosemouth-session', JSON.stringify({
+        access_token:'fixture', refresh_token:'fixture', expires_at:Date.now()/1000+3600,
+        user:{id:'local-user'}
+    }))''')
+    page.reload(wait_until='networkidle')
+    agent = page.get_by_role('checkbox', name='Workspace agent')
+    agent.check(timeout=10000)
+    expect(page.get_by_role('button', name='Attach image')).to_be_disabled()
+    expect(page.get_by_role('checkbox', name='Web', exact=True)).to_be_disabled()
+    agent.uncheck()
+    expect(page.get_by_role('button', name='Attach image')).to_be_enabled()
 
 
 if __name__ == '__main__':

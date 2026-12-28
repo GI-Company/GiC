@@ -447,7 +447,7 @@ function sessionHarness() {
   const reply = new Promise(resolve => { finish = resolve; });
   const state = {
     message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
-    setSearch:ignore, imageRevision:{current:0}, imageInputRef:{current:null}, multimodal:true,
+    setSearch:ignore, AbortController, workspaceMode:false, imageTask:{current:null}, imageInputRef:{current:null}, multimodal:true,
     setPreparingImage:value => { state.preparingImage = value; },
     imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
     workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
@@ -472,11 +472,14 @@ test('late image errors cannot clear a replacement or end its preparation', asyn
   const {state, attachImage} = sessionHarness();
   state.setImageAttachment = value => { state.imageAttachment = value; };
   const queue = [];
-  state.optimizeImageFile = () => new Promise((resolve, reject) => queue.push({resolve, reject}));
+  state.optimizeImageFile = (_, signal) => new Promise((resolve, reject) => queue.push({resolve, reject, signal}));
   state.setError = error => { state.error = error; };
   const first = attachImage({name:'first'});
   const second = attachImage({name:'second'});
   const latest = attachImage({name:'latest'});
+  assert.equal(queue[0].signal.aborted, true);
+  assert.equal(queue[1].signal.aborted, true);
+  assert.equal(queue[2].signal.aborted, false);
   queue[0].reject(Error('old failure'));
   await first;
   assert.equal(state.preparingImage, true);
