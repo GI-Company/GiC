@@ -310,7 +310,8 @@ resetEpisode();resize();requestAnimationFrame(loop);loadModel();
   if (window.parent === window) return;
   let lastSent = 0;
   const notifyHeight = () => {
-    const height = Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight));
+    // Measure the content box, independent of the parent frame's old height.
+    const height = document.body.offsetHeight;
     if (Math.abs(height - lastSent) < 3) return;
     lastSent = height;
     window.parent.postMessage({ type: 'gic:bitvision-cell-height', height }, window.location.origin);
