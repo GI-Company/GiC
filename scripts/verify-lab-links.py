@@ -18,7 +18,9 @@ def check(browser):
             unexpected.append(request.method)
             route.abort()
         elif request.url == ORIGIN + '/api/virtual-lab':
-            route.fulfill(json={'authorized': True, 'tier': 'researcher'})
+            route.fulfill(json={'authorized': True, 'tier': 'researcher', 'accountId': 'fixture'})
+        elif request.url.startswith(ORIGIN + '/rest/v1/loosemouth_user_preferences?'):
+            route.fulfill(json=[{'data_collection_enabled': False}])
         elif request.url.startswith(ORIGIN + '/'):
             route.continue_()
         else:
@@ -49,7 +51,7 @@ def check(browser):
     # Model the round trip as a full navigation with no fragment on return.
     page.goto(ORIGIN + '/virtual-lab')
     page.evaluate("""() => localStorage.setItem('gic-loosemouth-session',
-        JSON.stringify({access_token: 'local-fixture'}))""")
+        JSON.stringify({access_token: 'local-fixture', expires_at: Date.now()/1000+3600}))""")
     page.goto(LAB)
     expect(heading).to_be_visible()
     gain = page.get_by_role('slider', name='Gain', exact=True)
