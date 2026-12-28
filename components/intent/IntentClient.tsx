@@ -210,6 +210,8 @@ export default function IntentClient({
   const sessionRevision = useRef(0);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageRevision = useRef(0);
+  const [preparingImage, setPreparingImage] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const hasSentRef = useRef(false);
   const preferencesLoadedRef = useRef(false);
@@ -511,9 +513,9 @@ export default function IntentClient({
   }, [billingReady, privacyReady, effectiveDataCollectionEnabled]);
 
   const researchMode = researchAgent !== 'off';
-  const canSend = researchMode
+  const canSend = !preparingImage && (researchMode
     ? Boolean(accessToken && billingReady && billing.tier !== 'free')
-    : availabilityChecked && availableModes.includes(model);
+    : availabilityChecked && availableModes.includes(model));
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -673,18 +675,30 @@ export default function IntentClient({
     }
   }
 
+  function clearImage() {
+    imageRevision.current++;
+    setPreparingImage(false);
+    setImageAttachment(null);
+  }
+
   async function attachImage(file: File | null) {
-    if (!file) return;
+    if (!file || busy || researchMode || !multimodal) return;
+    // A slow decode must never follow a session change or replace a newer file.
+    const revision = ++imageRevision.current;
+    if (imageInputRef.current) imageInputRef.current.value = '';
+    setPreparingImage(true);
+    setImageAttachment(null);
     setError('');
     try {
       const dataUrl = await optimizeImageFile(file);
+      if (revision !== imageRevision.current) return;
       setImageAttachment({ name: file.name.slice(0, 180), dataUrl });
       setSearch(false);
     } catch (cause) {
-      setImageAttachment(null);
+      if (revision !== imageRevision.current) return;
       setError(cause instanceof Error ? cause.message : 'Image could not be attached.');
     } finally {
-      if (imageInputRef.current) imageInputRef.current.value = '';
+      if (revision === imageRevision.current) setPreparingImage(false);
     }
   }
 
@@ -753,7 +767,7 @@ export default function IntentClient({
     setTurns([]);
     setSessionId(null);
     setMessage('');
-    setImageAttachment(null);
+    clearImage();
     setError('');
     textareaRef.current?.focus();
   }
@@ -769,7 +783,7 @@ export default function IntentClient({
     setSearch(false);
     setTurns([]);
     setSessionId(null);
-    setImageAttachment(null);
+    clearImage();
     setError('');
   }
 
@@ -796,7 +810,7 @@ export default function IntentClient({
       })));
       hasSentRef.current = storedMessages.length > 0;
       setMessage('');
-      setImageAttachment(null);
+      clearImage();
       setError('');
     } catch (cause) {
       if (revision !== sessionRevision.current) return;
@@ -824,7 +838,7 @@ export default function IntentClient({
         setTurns([]);
         setSessionId(null);
         setMessage('');
-        setImageAttachment(null);
+        clearImage();
         setError('');
       }
 
@@ -1227,7 +1241,7 @@ export default function IntentClient({
                   {accessToken && billing.tier !== 'free' && (
                     <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3">
                       <label htmlFor="gic-research-agent" className="block text-xs font-semibold text-slate-700">GIC Research Agent</label>
-                      <select id="gic-research-agent" value={researchAgent} disabled={busy} onChange={event => { setResearchAgent(event.target.value as typeof researchAgent); setSearch(false); setWorkspaceAgent(false); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
+                      <select id="gic-research-agent" value={researchAgent} disabled={busy} onChange={event => { clearImage(); setResearchAgent(event.target.value as typeof researchAgent); setSearch(false); setWorkspaceAgent(false); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
                         <option value="off">LooseMouth standard</option><option value="auto">INTENT-R automatic router</option><option value="intent_r">INTENT-R Research · Gemini</option><option value="bitvision">BitVision Research · Gemini</option><option value="plm">PLM Infrastructure · Gemini</option>
                       </select>
                       <p className="mt-2 text-xs text-slate-500">Research agents use third-party AI providers. Text only; separate hourly workbench quota applies. Web search and image generation are not available in this mode.</p>
@@ -1458,7 +1472,7 @@ export default function IntentClient({
                         onClick={() => {
                           setMessage(suggestion.prompt);
                           setWorkspaceAgent(suggestion.agent);
-                          if (suggestion.agent) { setSearch(false); setImageAttachment(null); }
+                          if (suggestion.agent) { setSearch(false); clearImage(); }
                           textareaRef.current?.focus();
                         }}
                         className="min-h-12 rounded-xl border border-slate-300 bg-white px-4 py-3 text-left text-base font-medium leading-6 text-slate-800 transition hover:border-blue-400 hover:bg-blue-50 hover:text-slate-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 lg:text-sm"
@@ -1682,13 +1696,13 @@ export default function IntentClient({
                   onChange={(event) => void attachImage(event.target.files?.[0] || null)}
                 />
                 <div className="rounded-2xl border border-slate-300 bg-white p-1.5 shadow-[0_4px_16px_rgba(15,23,42,0.08)] transition focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100">
-                  {imageAttachment && (
+                  {(preparingImage || imageAttachment) && (
                     <div className="mb-2 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
                       <ImagePlus size={15} className="shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{imageAttachment.name}</span>
+                      <span role="status" className="min-w-0 flex-1 truncate">{preparingImage ? 'Preparing image…' : imageAttachment?.name}</span>
                       <button
                         type="button"
-                        onClick={() => setImageAttachment(null)}
+                        onClick={clearImage}
                         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-blue-100"
                         aria-label="Remove attached image"
                       >
@@ -1734,7 +1748,7 @@ export default function IntentClient({
                           <input
                             type="checkbox"
                             checked={search}
-                            disabled={Boolean(imageAttachment)}
+                            disabled={preparingImage || Boolean(imageAttachment)}
                             onChange={(event) => {
                               const next = event.target.checked;
                               setSearch(next);
@@ -1756,7 +1770,7 @@ export default function IntentClient({
                         </label>
                       )}
 
-                      {!researchMode && billing.tier !== 'free' && <label title="Let the Groq-powered agent read this chat and open a report or applet brief. You review, build and save in the workbench." className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" aria-label="Workspace agent" checked={workspaceAgent} disabled={busy} onChange={(event) => { setWorkspaceAgent(event.target.checked); if (event.target.checked) { setSearch(false); setImageAttachment(null); } }} className="h-4 w-4 accent-blue-600"/>Agent</label>}
+                      {!researchMode && billing.tier !== 'free' && <label title="Let the Groq-powered agent read this chat and open a report or applet brief. You review, build and save in the workbench." className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" aria-label="Workspace agent" checked={workspaceAgent} disabled={busy} onChange={(event) => { setWorkspaceAgent(event.target.checked); if (event.target.checked) { setSearch(false); clearImage(); } }} className="h-4 w-4 accent-blue-600"/>Agent</label>}
 
                       {!researchMode && search && (
                         <div className="hidden rounded-lg border border-slate-200 bg-slate-50 p-1 sm:inline-flex" role="group" aria-label="Web research depth">
