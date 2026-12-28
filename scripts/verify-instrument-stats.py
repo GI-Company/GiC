@@ -1,6 +1,7 @@
 """Run like verify-notebook-privacy.py against local Next dev on port 3972."""
 import os
 import runpy
+from hashlib import sha256
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -67,6 +68,16 @@ def check(browser):
     expect(selector).to_have_value('0')
     expect(digest).not_to_have_text(previous_digest)
     expect(page.get_by_role('alert').filter(has_text='Previous dataset still shown.')).to_have_count(0)
+    page.get_by_role('button', name='Remove dataset from inspector').click()
+    expect(upload).to_be_focused()
+    expect(stats).to_have_count(0)
+    expect(selector).to_have_count(0)
+    expect(digest).to_have_count(0)
+    expect(page.get_by_text('replacement.csv', exact=True)).to_have_count(0)
+    next_csv = b'channel,value\ny,12\ny,16'
+    upload.set_input_files(dict(name='next.csv', mimeType='text/csv', buffer=next_csv))
+    expect(stats.locator('dd')).to_have_text(['2', '12', '16', '14', '2'])
+    expect(digest).to_have_text('SHA-256: ' + sha256(next_csv).hexdigest())
 
 
 if __name__ == '__main__':
