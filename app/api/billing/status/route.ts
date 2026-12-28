@@ -1,15 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
+import { parseLoosemouthEntitlementRows } from '@/lib/loosemouth-entitlements';
 
 export const runtime = 'nodejs';
 
 const headers = { 'Cache-Control': 'no-store' };
 const entitlementFields = 'tier,subscription_status,current_period_end,cancel_at_period_end,trial_started_at,trial_end';
-
-// Stripe subscription statuses persisted by the billing webhook.
-const subscriptionStatuses = new Set([
-  'active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused',
-]);
 
 function unavailable(reason: string) {
   console.warn('loosemouth_billing_status_unavailable', reason);
@@ -51,14 +47,8 @@ export async function GET(req: NextRequest) {
     });
     if (!response.ok) return unavailable('entitlement_http');
 
-    const rows = await response.json();
-    if (!Array.isArray(rows) || rows.length > 1) return unavailable('entitlement_payload');
-    const row = rows[0];
-    if (rows.length && (!row || !['free', 'paid', 'enhanced'].includes(row.tier)
-      || !(subscriptionStatuses.has(row.subscription_status)
-        || (row.tier === 'free' && row.subscription_status === null)))) {
-      return unavailable('entitlement_payload');
-    }
+    const row = parseLoosemouthEntitlementRows(await response.json());
+    if (row === undefined) return unavailable('entitlement_payload');
 
     const active = row?.subscription_status === 'active' || row?.subscription_status === 'trialing';
     const tier = active && (row.tier === 'paid' || row.tier === 'enhanced') ? row.tier : 'free';
