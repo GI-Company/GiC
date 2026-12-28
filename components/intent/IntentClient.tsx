@@ -350,6 +350,8 @@ export default function IntentClient({
     }
   }
 
+  const planLabel = !accessToken ? 'Guest' : !billingReady ? 'Plan unverified'
+    : billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : 'Free';
   const telemetryRequired = billing.tier === 'free';
   const effectiveDataCollectionEnabled = telemetryRequired || dataCollectionEnabled;
 
@@ -398,6 +400,8 @@ export default function IntentClient({
     const params = new URLSearchParams(window.location.search);
     const outcome = params.get('billing');
     const checkoutSession = params.get('session_id');
+    const signInAgain = 'Sign out and sign in again to verify your workspace plan.';
+    const planUnavailable = 'Your workspace plan could not be verified. Reload to try again.';
 
     if (outcome === 'success') setBillingNotice('Checkout completed. Activating your workspace access…');
     if (outcome === 'cancelled') setBillingNotice('Checkout cancelled. Your current plan is unchanged.');
@@ -423,7 +427,15 @@ export default function IntentClient({
           headers: { Authorization: 'Bearer ' + accessToken },
           cache: 'no-store',
         });
-        if (!response.ok) throw new Error('Unable to refresh your workspace plan.');
+        if (response.status === 401) {
+          if (active) {
+            setBillingReady(false);
+            setBillingNotice(signInAgain);
+            if (timer !== undefined) window.clearInterval(timer);
+          }
+          return;
+        }
+        if (!response.ok) throw new Error(planUnavailable);
         const data = await response.json() as BillingStatus;
         if (!active) return;
         if (outcome === 'success' && data.tier !== 'free' && !activationTrackedRef.current) {
@@ -437,6 +449,7 @@ export default function IntentClient({
           setQuotaResetAt(null);
           setUpgradeNotice(false);
         }
+        setBillingNotice(current => current === planUnavailable || current === signInAgain ? '' : current);
         setBilling(data);
         setBillingReady(true);
         if (data.tier !== 'free') {
@@ -455,6 +468,8 @@ export default function IntentClient({
       } catch (error) {
         if (active && outcome === 'success') {
           setBillingNotice(error instanceof Error ? error.message : 'Workspace activation is temporarily unavailable.');
+        } else if (active) {
+          setBillingNotice(planUnavailable);
         }
       }
       attempts += 1;
@@ -935,7 +950,7 @@ export default function IntentClient({
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-3 text-xs">
               <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                <ShieldCheck size={14} /> {accessToken ? `${billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : 'Free'} account` : 'Guest · 5 messages'}
+                <ShieldCheck size={14} /> {accessToken ? (billingReady ? `${planLabel} account` : planLabel) : 'Guest · 5 messages'}
               </span>
               <span className="text-slate-500">{billing.status === 'trialing' ? '30-day trial' : accessToken ? (accountProvider === 'google' ? 'Google' : 'Email') : 'Guest'}</span>
             </div>
@@ -1143,7 +1158,7 @@ export default function IntentClient({
               <button type="button" onClick={() => openWorkbench()} className="min-h-10 shrink-0 rounded-lg px-2 text-xs font-semibold text-blue-900 underline underline-offset-2 hover:bg-blue-100 sm:min-h-8">Open Workbench</button>
             </div>
           )}
-          {upgradeNotice&&billing.tier==='free'&&<div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"><span>You have {quotaRemaining ?? 0} free requests left this hour. Paid starts with a 30-day free trial and raises the allowance to 100/hour.</span><span className="flex shrink-0 gap-2"><Link href="/pricing#plans" className="font-semibold underline">View plans</Link><button type="button" onClick={dismissUpgrade} aria-label="Dismiss upgrade notice"><X size={14}/></button></span></div>}
+          {billingReady&&upgradeNotice&&billing.tier==='free'&&<div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"><span>You have {quotaRemaining ?? 0} free requests left this hour. Paid starts with a 30-day free trial and raises the allowance to 100/hour.</span><span className="flex shrink-0 gap-2"><Link href="/pricing#plans" className="font-semibold underline">View plans</Link><button type="button" onClick={dismissUpgrade} aria-label="Dismiss upgrade notice"><X size={14}/></button></span></div>}
           <header className="shrink-0 border-b border-slate-200 bg-white/95 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur lg:hidden">
             <div className="flex items-center justify-between gap-3">
               <button
@@ -1213,7 +1228,7 @@ export default function IntentClient({
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-semibold text-slate-950">LooseMouth</p>
-                    <p className="text-xs text-slate-500">{displayName} · {billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : accessToken ? 'Free' : 'Guest'}</p>
+                    <p className="text-xs text-slate-500">{displayName} · {planLabel}</p>
                   </div>
                   <button
                     ref={mobileMenuCloseRef}
@@ -1428,7 +1443,7 @@ export default function IntentClient({
                 <Image src="/images/loosemouth-model-logo.png" alt="LooseMouth model logo" width={1456} height={1080} priority sizes="40px" className="h-8 w-10 shrink-0 object-contain" />
                 <h1 ref={desktopTitleRef} tabIndex={-1} className="text-lg font-semibold tracking-tight text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">LooseMouth</h1>
                 <span className="hidden rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 xl:inline">
-                  {billing.tier === 'enhanced' ? 'Enhanced' : billing.tier === 'paid' ? 'Paid' : accessToken ? 'Free' : 'Guest'}
+                  {planLabel}
                 </span>
               </div>
               <div className="ml-auto flex items-center gap-1" role="group" aria-label="Choose LooseMouth mode">
