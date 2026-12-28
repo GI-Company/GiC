@@ -645,3 +645,65 @@ test('refresh rejects unusable expiry without replacing the saved session', asyn
     assert.equal(await read(), 'rotated');
   }
 });
+
+test('billing status reports an outage without downgrading an authenticated user', async () => {
+  const load = require('./load-typescript.cjs');
+  const request = new Request('https://example.test/api/billing/status', {
+    headers: { Authorization: 'Bearer fixture' },
+  });
+  for (const responses of [
+    [new Response(null, { status: 503 })],
+    [Response.json({ id: 'fixture' }), new Response(null, { status: 503 })],
+    [Response.json({ id: 'fixture' }), Response.json({ error: 'upstream failure' })],
+    [Response.json({ id: 42 })],
+    [Response.json({ id: 'fixture' }), Response.json([{ tier: 'paid', subscription_status: null }])],
+    [Response.json({ id: 'fixture' }), Response.json([{ tier: 'paid', subscription_status: 'unknown' }])],
+  ]) {
+    let calls = 0;
+    const { GET } = load('app/api/billing/status/route.ts',
+      { SUPABASE_SECRET_KEY: require('node:crypto').randomUUID() }, async () => {
+        assert.ok(calls < responses.length, 'unexpected additional upstream request');
+        return responses[calls++];
+      });
+    const response = await GET(request);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal('tier' in await response.json(), false);
+    assert.equal(calls, responses.length);
+  }
+});
+
+test('billing status distinguishes guest, rejected session, and verified entitlements', async () => {
+  const load = require('./load-typescript.cjs');
+  const env = { SUPABASE_SECRET_KEY: require('node:crypto').randomUUID() };
+  const url = 'https://example.test/api/billing/status';
+  const request = new Request(url, { headers: { Authorization: 'Bearer fixture' } });
+  const guest = await load('app/api/billing/status/route.ts', env).GET(new Request(url));
+  assert.deepEqual(await guest.json(), { authenticated: false, tier: 'free', limit: 5 });
+  const denied = await load('app/api/billing/status/route.ts', env,
+    async () => new Response(null, { status: 401 })).GET(request);
+  assert.equal(denied.status, 401);
+  for (const [row, tier, limit, workbench] of [
+    [null, 'free', 20, 'none'],
+    [{ tier: 'paid', subscription_status: 'canceled' }, 'free', 20, 'none'],
+    [{ tier: 'paid', subscription_status: 'active' }, 'paid', 100, 'reports'],
+    [{ tier: 'enhanced', subscription_status: 'trialing' }, 'enhanced', 300, 'full'],
+  ]) {
+    const calls = [];
+    const { GET } = load('app/api/billing/status/route.ts', env, async (target, init) => {
+      assert.equal(init.redirect, 'error');
+      assert.ok(init.signal);
+      calls.push(target.pathname);
+      if (calls.length === 1) return Response.json({ id: 'fixture' });
+      assert.equal(target.searchParams.get('user_id'), 'eq.fixture');
+      return Response.json(row ? [row] : []);
+    });
+    const response = await GET(request);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const data = await response.json();
+    assert.deepEqual([data.authenticated, data.tier, data.limit, data.workbench],
+      [true, tier, limit, workbench]);
+    assert.deepEqual(calls, ['/auth/v1/user', '/rest/v1/loosemouth_billing_entitlements']);
+  }
+});
