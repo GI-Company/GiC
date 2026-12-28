@@ -67,6 +67,15 @@ def check(browser):
     expect(selector).to_have_value('0')
     expect(digest).not_to_have_text(previous_digest)
     expect(page.get_by_role('alert').filter(has_text='Previous dataset still shown.')).to_have_count(0)
+    page.get_by_role('button', name='Remove dataset from inspector').click()
+    expect(upload).to_be_focused()
+    expect(stats).to_have_count(0)
+    expect(selector).to_have_count(0)
+    expect(digest).to_have_count(0)
+    expect(page.get_by_text('replacement.csv', exact=True)).to_have_count(0)
+    upload.set_input_files(dict(name='replacement.csv', mimeType='text/csv',
+                                buffer=b'channel,value\nx,8\nx,10'))
+    expect(stats.locator('dd')).to_have_text(['2', '8', '10', '9', '1'])
 
 
 if __name__ == '__main__':
