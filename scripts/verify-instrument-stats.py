@@ -16,8 +16,14 @@ def check(browser):
         access_token:'alice-first', expires_at:Date.now()/1000+3600
     }))""")
     page.goto(fixtures['origin'] + '/virtual-lab/demo', wait_until='networkidle', timeout=90000)
-    page.get_by_role('button', name='Workspace navigation').first.click()
-    page.get_by_role('button', name='File analysis').first.click()
+    navigation = page.get_by_role('button', name='Workspace navigation').first
+    navigation.press('Enter')
+    page.get_by_role('navigation', name='VirtualLab scientific workspaces').get_by_role(
+        'button', name='File analysis'
+    ).press('Enter')
+    expect(page.get_by_role('heading', name='Local instrument data analysis')).to_be_focused()
+    expect(navigation).to_have_attribute('aria-expanded', 'false')
+    expect(page.get_by_role('main')).to_have_count(1)
     page.get_by_label('Select numeric dataset').set_input_files(dict(
         name='readings.csv', mimeType='text/csv',
         buffer=b'channel,value\na,1000001\na,1000003\nb,-1.2345678901234567e-100\nc,-0'
@@ -78,6 +84,8 @@ def check(browser):
     upload.set_input_files(dict(name='next.csv', mimeType='text/csv', buffer=next_csv))
     expect(stats.locator('dd')).to_have_text(['2', '12', '16', '14', '2'])
     expect(digest).to_have_text('SHA-256: ' + sha256(next_csv).hexdigest())
+    page.get_by_role('button', name='Back to overview').press('Enter')
+    expect(page.get_by_role('heading', name='Research overview')).to_be_focused()
 
 
 if __name__ == '__main__':
