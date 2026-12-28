@@ -90,7 +90,7 @@ def check(browser, width, height):
     print(f'Passed keyboard, touch, desktop resize and draft checks at {width} × {height}')
 
 
-def check_changed_plan(browser):
+def check_changed_plan(browser, unavailable=False):
     context = browser.new_context(service_workers='block')
     context.add_init_script('''localStorage.setItem('gic-loosemouth-session', JSON.stringify({
         access_token:'fixture', refresh_token:'fixture', expires_at:Date.now()/1000+3600,
@@ -100,6 +100,8 @@ def check_changed_plan(browser):
     def intercept(route):
         request = route.request
         if request.url == ORIGIN + '/api/billing/status':
+            if unavailable:
+                return route.fulfill(status=503, json={'error': 'Subscription status unavailable.'})
             route.fulfill(json={'authenticated': True, 'tier': 'free', 'limit': 10, 'workbench': 'none'})
         elif request.url == ORIGIN + '/api/intent':
             if request.method == 'GET':
@@ -118,6 +120,11 @@ def check_changed_plan(browser):
     page = context.new_page()
     page.goto(ORIGIN + '/intent')
     sidebar = page.get_by_role('complementary', name='Workspace sidebar')
+    if unavailable:
+        expect(page.get_by_role('status').filter(has_text='Your workspace plan could not be verified.')).to_be_visible()
+        expect(sidebar.get_by_role('meter')).to_have_count(0)
+        context.close()
+        return
     expect(sidebar.get_by_text('10 requests / hour')).to_be_visible()
     page.get_by_placeholder('Message LooseMouth…').fill('Local test')
     page.get_by_role('button', name='Send message').click()
@@ -133,6 +140,7 @@ if __name__ == '__main__':
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         try:
             check_changed_plan(browser)
+            check_changed_plan(browser, unavailable=True)
             check(browser, 390, 844)
             check(browser, 320, 568)
         finally:

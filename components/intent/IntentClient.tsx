@@ -396,6 +396,7 @@ export default function IntentClient({
     const params = new URLSearchParams(window.location.search);
     const outcome = params.get('billing');
     const checkoutSession = params.get('session_id');
+    const planUnavailable = 'Your workspace plan could not be verified. Reload to try again.';
 
     if (outcome === 'success') setBillingNotice('Checkout completed. Activating your workspace access…');
     if (outcome === 'cancelled') setBillingNotice('Checkout cancelled. Your current plan is unchanged.');
@@ -435,6 +436,7 @@ export default function IntentClient({
           setQuotaResetAt(null);
           setUpgradeNotice(false);
         }
+        setBillingNotice(current => current === planUnavailable ? '' : current);
         setBilling(data);
         setBillingReady(true);
         if (data.tier !== 'free') {
@@ -453,6 +455,8 @@ export default function IntentClient({
       } catch (error) {
         if (active && outcome === 'success') {
           setBillingNotice(error instanceof Error ? error.message : 'Workspace activation is temporarily unavailable.');
+        } else if (active) {
+          setBillingNotice(planUnavailable);
         }
       }
       attempts += 1;
