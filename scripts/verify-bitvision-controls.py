@@ -88,8 +88,15 @@ def check(browser):
     page.get_by_role('button', name='Play').dispatch_event('click')
     page.evaluate('window.advanceFrame()')
     assert page.evaluate('window.pending.length') == 6
+    page.get_by_role('button', name='Pause').dispatch_event('click')
     page.evaluate('window.finishPolicy(5)')
     expect(page.locator('#backend')).to_have_text('WebGPU inference')
+    expect(page.locator('#stepText')).to_have_text('Step 1 / 100')
+
+    page.get_by_role('button', name='Play').dispatch_event('click')
+    page.evaluate('window.advanceFrame()')
+    assert page.evaluate('window.pending.length') == 7
+    page.evaluate('window.finishPolicy(6)')
     expect(page.locator('#stepText')).to_have_text('Step 2 / 100')
     print('PASS stale results are discarded and playback recovers from a current error')
 

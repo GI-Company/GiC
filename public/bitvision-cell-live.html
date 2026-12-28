@@ -194,6 +194,9 @@ async function inferAndStep(){
   busy=true;
   try{
     const feeds=buildObs(),st=performance.now(),out=await session.run(feeds);
+    // A successful runtime response can clear the backend error even when
+    // playback has since discarded its policy result.
+    if($("backend").classList.contains("err"))showBackendReady();
     if(revision!==policyRevision)return;
     lastLatency=performance.now()-st;
     latencySamples.push(lastLatency);
@@ -203,7 +206,6 @@ async function inferAndStep(){
     const cont=new Float32Array(6);
     for(let k=0;k<6;k++)cont[k]=Math.tanh(Number(means[k]));
     envStep(focus,cont);
-    if($("backend").classList.contains("err"))showBackendReady();
   }catch(e){
     if(revision!==policyRevision)return;
     setPlaying(false);
