@@ -67,9 +67,14 @@ export async function user(req: NextRequest) {
   }
 }
 
+function entitlementUnavailable(reason: string): null {
+  console.warn('loosemouth_workbench_entitlement_unavailable', reason);
+  return null;
+}
+
 export async function entitlement(userId: string): Promise<'free' | 'paid' | 'enhanced' | null> {
   const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!secret) return null;
+  if (!secret) return entitlementUnavailable('configuration');
 
   try {
     const url = new URL('/rest/v1/loosemouth_billing_entitlements', SUPABASE_URL);
@@ -81,11 +86,15 @@ export async function entitlement(userId: string): Promise<'free' | 'paid' | 'en
       cache: 'no-store',
       signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return entitlementUnavailable('upstream_http');
     const row = parseLoosemouthEntitlementRows(await response.json());
-    if (row === undefined) return null;
+    if (row === undefined) return entitlementUnavailable('invalid_payload');
     return row?.subscription_status === 'active' || row?.subscription_status === 'trialing' ? row.tier : 'free';
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return entitlementUnavailable('invalid_json');
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      return entitlementUnavailable('timeout');
+    }
+    return entitlementUnavailable('lookup_failed');
   }
 }
