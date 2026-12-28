@@ -1,8 +1,9 @@
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 const load = require('./load-typescript.cjs');
 
-const env = { SUPABASE_SECRET_KEY: 'fixture' };
+const env = { SUPABASE_SECRET_KEY: randomUUID() };
 const lookup = (payload, status = 200) => load('lib/workbench-access.ts', env, async () => (
   Response.json(payload, { status })
 )).entitlement('fixture-account');
