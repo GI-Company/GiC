@@ -659,7 +659,7 @@ test('billing status reports an outage without downgrading an authenticated user
   ]) {
     let calls = 0;
     const { GET } = load('app/api/billing/status/route.ts',
-      { SUPABASE_SECRET_KEY: 'fixture-secret' }, async () => {
+      { SUPABASE_SECRET_KEY: require('node:crypto').randomUUID() }, async () => {
         assert.ok(calls < responses.length, 'unexpected additional upstream request');
         return responses[calls++];
       });
@@ -673,7 +673,7 @@ test('billing status reports an outage without downgrading an authenticated user
 
 test('billing status distinguishes guest, rejected session, and verified entitlements', async () => {
   const load = require('./load-typescript.cjs');
-  const env = { SUPABASE_SECRET_KEY: 'fixture-secret' };
+  const env = { SUPABASE_SECRET_KEY: require('node:crypto').randomUUID() };
   const url = 'https://example.test/api/billing/status';
   const request = new Request(url, { headers: { Authorization: 'Bearer fixture' } });
   const guest = await load('app/api/billing/status/route.ts', env).GET(new Request(url));
