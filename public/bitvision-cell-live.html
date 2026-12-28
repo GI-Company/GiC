@@ -123,6 +123,7 @@ const N=STRUCT.n, $=id=>document.getElementById(id), canvas=$("sim"), g=canvas.g
 const coords=STRUCT.coords, plddt=Float32Array.from(STRUCT.plddt), susceptibility=Float32Array.from(STRUCT.sus), desc=Float32Array.from(STRUCT.desc);
 
 let session=null,backendName="—",ready=false,busy=false,playing=true,speed=1,lastPolicy=0,episode=1;
+let policyRevision=0;
 let h,i,d,v,C,r,imm,T,t,cumulative,focus=0,doses=new Float32Array(6),lastValue=0,lastLatency=0,latencySamples=[],history=[],terminalPause=0;
 let yaw=-.32,pitch=.16,zoom=1.12,drag=false,lx=0,ly=0;
 let rngSeed=403;
@@ -141,6 +142,7 @@ for(let a=0;a<N;a++){const ids=Array.from({length:N},(_,q)=>q).filter(q=>q!==a).
 const nbr=sets.map(s=>Array.from(s));
 
 function resetEpisode(){
+  policyRevision++;
   rngSeed=(403+episode*7919)|0;
   h=new Float32Array(N);h.fill(1);i=new Float32Array(N);d=new Float32Array(N);v=new Float32Array(N);
   C=Array.from({length:6},()=>new Float32Array(N));
@@ -176,9 +178,12 @@ function buildObs(){
 }
 async function inferAndStep(){
   if(!ready||busy||!playing||terminalPause>0)return;
+  // Reset and playback changes invalidate the observation used by this run.
+  const revision=policyRevision;
   busy=true;
   try{
     const feeds=buildObs(),st=performance.now(),out=await session.run(feeds);
+    if(revision!==policyRevision)return;
     lastLatency=performance.now()-st;
     latencySamples.push(lastLatency);
     if(latencySamples.length>30)latencySamples.shift();
@@ -188,6 +193,7 @@ async function inferAndStep(){
     for(let k=0;k<6;k++)cont[k]=Math.tanh(Number(means[k]));
     envStep(focus,cont);
   }catch(e){
+    if(revision!==policyRevision)return;
     playing=false;$("event").textContent="inference error: "+e.message;$("backend").className="pill err";$("backend").textContent="runtime error";console.error(e);
   }finally{busy=false}
 }
@@ -292,7 +298,11 @@ async function loadModel(){
     ready=true;$("backend").className="pill ok";$("backend").textContent=backendName+" inference";$("event").textContent="checkpoint loaded — live inference running";updateUI();
   }catch(e){$("backend").className="pill err";$("backend").textContent="model load failed";$("event").textContent=e.message;console.error(e)}
 }
-$("play").onclick=()=>{playing=!playing;$("play").textContent=playing?"Pause":"Play"};
+$("play").onclick=()=>{
+  policyRevision++;
+  playing=!playing;
+  $("play").textContent=playing?"Pause":"Play";
+};
 $("reset").onclick=()=>{episode++;resetEpisode()};
 $("speed").onchange=e=>speed=+e.target.value||1;
 canvas.addEventListener("pointerdown",e=>{drag=true;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture?.(e.pointerId)});canvas.addEventListener("pointerup",()=>drag=false);canvas.addEventListener("pointercancel",()=>drag=false);canvas.addEventListener("pointermove",e=>{if(!drag)return;yaw+=(e.clientX-lx)*.008;pitch=clamp(pitch+(e.clientY-ly)*.008,-1.2,1.2);lx=e.clientX;ly=e.clientY});canvas.addEventListener("wheel",e=>{if(!e.altKey&&!e.ctrlKey)return;e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.7,2.5)},{passive:false});
