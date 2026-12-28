@@ -18,7 +18,7 @@ footer{background:#06111b;border-top:1px solid var(--line);padding:10px 14px;fon
 <header>
   <div class="brand">BitVision-Cell v0.2 — Live Checkpoint 500</div>
   <span class="pill">FP32 ONNX • browser inference</span>
-  <span id="backend" class="pill warn">loading runtime…</span>
+  <span id="backend" class="pill warn" role="status">loading runtime…</span>
   <button id="play" type="button">Pause</button>
   <button id="reset" type="button">Reset</button>
   <label>Speed <select id="speed"><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
@@ -176,6 +176,17 @@ function buildObs(){
     ctx:new ort.Tensor("float32",ctx,[1,18])
   };
 }
+function setPlaying(nextPlaying){
+  policyRevision++;
+  playing=nextPlaying;
+  $("play").textContent=playing?"Pause":"Play";
+}
+
+function showBackendReady(){
+  $("backend").className="pill ok";
+  $("backend").textContent=backendName+" inference";
+}
+
 async function inferAndStep(){
   if(!ready||busy||!playing||terminalPause>0)return;
   // Reset and playback changes invalidate the observation used by this run.
@@ -192,9 +203,14 @@ async function inferAndStep(){
     const cont=new Float32Array(6);
     for(let k=0;k<6;k++)cont[k]=Math.tanh(Number(means[k]));
     envStep(focus,cont);
+    if($("backend").classList.contains("err"))showBackendReady();
   }catch(e){
     if(revision!==policyRevision)return;
-    playing=false;$("event").textContent="inference error: "+e.message;$("backend").className="pill err";$("backend").textContent="runtime error";console.error(e);
+    setPlaying(false);
+    $("event").textContent="inference error: "+e.message;
+    $("backend").className="pill err";
+    $("backend").textContent="runtime error";
+    console.error(e);
   }finally{busy=false}
 }
 
@@ -295,14 +311,10 @@ async function loadModel(){
       session=await ort.InferenceSession.create(bytes,{executionProviders:["wasm"],graphOptimizationLevel:"all"});
       backendName="WASM";
     }
-    ready=true;$("backend").className="pill ok";$("backend").textContent=backendName+" inference";$("event").textContent="checkpoint loaded — live inference running";updateUI();
+    ready=true;showBackendReady();$("event").textContent="checkpoint loaded — live inference running";updateUI();
   }catch(e){$("backend").className="pill err";$("backend").textContent="model load failed";$("event").textContent=e.message;console.error(e)}
 }
-$("play").onclick=()=>{
-  policyRevision++;
-  playing=!playing;
-  $("play").textContent=playing?"Pause":"Play";
-};
+$("play").onclick=()=>setPlaying(!playing);
 $("reset").onclick=()=>{episode++;resetEpisode()};
 $("speed").onchange=e=>speed=+e.target.value||1;
 canvas.addEventListener("pointerdown",e=>{drag=true;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture?.(e.pointerId)});canvas.addEventListener("pointerup",()=>drag=false);canvas.addEventListener("pointercancel",()=>drag=false);canvas.addEventListener("pointermove",e=>{if(!drag)return;yaw+=(e.clientX-lx)*.008;pitch=clamp(pitch+(e.clientY-ly)*.008,-1.2,1.2);lx=e.clientX;ly=e.clientY});canvas.addEventListener("wheel",e=>{if(!e.altKey&&!e.ctrlKey)return;e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.7,2.5)},{passive:false});
