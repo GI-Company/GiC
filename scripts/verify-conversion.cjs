@@ -447,6 +447,8 @@ function sessionHarness() {
   const reply = new Promise(resolve => { finish = resolve; });
   const state = {
     message:'Hello', busy:false, canSend:true, researchAgent:'off', researchMode:false,
+    setSearch:ignore, AbortController, workspaceMode:false, imageTask:{current:null}, imageInputRef:{current:null}, multimodal:true,
+    setPreparingImage:value => { state.preparingImage = value; },
     imageAttachment:null, sessionRevision:{current:0}, hasSentRef:{}, model:'fast', turns:[], accessToken:null,
     workspaceAgent:false, sessionId:null, search:false, billingReady:false, accountUserId:null,
     fetch:() => reply, intentSender:{reset:ignore, post:async () => {
@@ -461,10 +463,35 @@ function sessionHarness() {
     setActiveConversationId:ignore, textareaRef:{current:null},
   };
   const handlers = vm.runInNewContext(
-    ['send', 'newChat', 'openConversation'].map(intentHandler).join('\n') +
-    '\n({send, newChat, openConversation})', state);
+    ['send', 'newChat', 'openConversation', 'attachImage', 'clearImage'].map(intentHandler).join('\n') +
+    '\n({send, newChat, openConversation, attachImage})', state);
   return {state, finish, submit: () => handlers.send({preventDefault:ignore}), ...handlers};
 }
+
+test('late image errors cannot clear a replacement or end its preparation', async () => {
+  const {state, attachImage} = sessionHarness();
+  state.setImageAttachment = value => { state.imageAttachment = value; };
+  const queue = [];
+  state.optimizeImageFile = (_, signal) => new Promise((resolve, reject) => queue.push({resolve, reject, signal}));
+  state.setError = error => { state.error = error; };
+  const first = attachImage({name:'first'});
+  const second = attachImage({name:'second'});
+  const latest = attachImage({name:'latest'});
+  assert.equal(queue[0].signal.aborted, true);
+  assert.equal(queue[1].signal.aborted, true);
+  assert.equal(queue[2].signal.aborted, false);
+  queue[0].reject(Error('old failure'));
+  await first;
+  assert.equal(state.preparingImage, true);
+  queue[2].resolve('new data');
+  await latest;
+  queue[1].reject(Error('another old failure'));
+  await second;
+  assert.equal(state.error, '');
+  assert.equal(state.preparingImage, false);
+  assert.equal(state.imageAttachment.name, 'latest');
+  assert.equal(state.imageAttachment.dataUrl, 'new data');
+});
 
 test('New session detaches late INTENT replies and errors without blocking a newer request', async () => {
   for (const status of [200, 503]) {
