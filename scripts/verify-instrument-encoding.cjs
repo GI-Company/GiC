@@ -131,3 +131,38 @@ test('large instrument plots retain interior time bounds alongside value extrema
   assert.ok(plotted.every((row, i) => !i || row.index > plotted[i - 1].index));
   for (const i of [0, 5, 6, 7, 8, rows.length - 1]) assert.ok(plotted.includes(rows[i]), 'missing row ' + i);
 });
+
+test('JSONL preserves large numeric series labels before grouping readings', () => {
+  for (const field of ['channel', 'sensor', 'unit', 'units']) {
+    const label = field.startsWith('u') ? 'unit' : 'channel';
+    const text = [
+      `{"${field}":9007199254740992,"value":1}`,
+      `{"metadata":{"${field}":42},"${field}" : 9007199254740993 ,"value":99}`,
+      `{"${field}":"9007199254740993","value":101}`,
+      `{"${field}":-9007199254740993,"value":8}`,
+      `{"${field}":9007199254740993,"${field}":2,"value":42}`,
+    ].join('\n');
+    const data = parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'sensors.jsonl');
+    assert.equal(data.rejected, 1);
+    const series = instrumentSeries(data.readings);
+    assert.deepEqual(Array.from(series, group => [group[0][label], Array.from(group, r => r.value)]), [
+      ['9007199254740992', [1]], ['9007199254740993', [99, 101]], ['-9007199254740993', [8]],
+    ]);
+  }
+});
+
+test('large label spelling survives escaped keys while measurements stay numeric', () => {
+  const text = String.raw`{"value":1e18,"unit":42,"chann\u0065l": 9.007199254740993e15}`;
+  const [row] = parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'sensors.jsonl').readings;
+  assert.equal(row.channel, '9.007199254740993e15');
+  assert.equal(row.unit, '42');
+  assert.equal(row.value, 1e18);
+});
+
+test('JSONL treats numeric identifiers as text even at rounding and overflow boundaries', () => {
+  const labels = ['9007199254740991', '9007199254740991.1', '1e999', '1e-999', '0', '-0', '1.0', '1'];
+  const text = labels.map(id => `{"value":1,"channel":${id}}`).concat('{"channel":1,"value":1e999}').join('\n');
+  const data = parseInstrumentBytes(new TextEncoder().encode(text).buffer, 'sensors.jsonl');
+  assert.equal(data.rejected, 1);
+  assert.deepEqual(Array.from(data.channels), labels);
+});
