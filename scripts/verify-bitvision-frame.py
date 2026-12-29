@@ -7,7 +7,7 @@ ORIGIN = 'http://127.0.0.1:3972'
 
 
 def check(browser):
-    page = browser.new_page(viewport={'width': 390, 'height': 844}, service_workers='block')
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, service_workers='block', reduced_motion='reduce')
     # Keep this a layout test. No checkpoint or browser runtime download.
     page.route('**/*', lambda route: route.continue_() if (
         route.request.method == 'GET' and route.request.url.startswith(ORIGIN + '/')
@@ -30,6 +30,14 @@ def check(browser):
     page.wait_for_function(fits)
     assert frame.evaluate('(frame) => frame.clientHeight') > desktop
     print('PASS BitVision frame follows content at mobile, desktop and mobile widths')
+
+    jump = page.get_by_role('button', name='Jump to dashboard')
+    dashboard = page.frame_locator('iframe').locator('.layout > aside')
+    jump.press('Enter')
+    expect(dashboard).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(dashboard.get_by_role('link', name='Training source')).to_be_focused()
+    print('PASS dashboard jump moves keyboard focus to the measurements and source links')
 
 
 if __name__ == '__main__':
