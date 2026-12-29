@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ChevronDown, Menu, X } from 'lucide-react';
@@ -28,6 +28,8 @@ const primaryLinks = [
 export default function LandingNav() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
+  const productsButton = useRef<HTMLButtonElement>(null);
+  const productsPanel = useRef<HTMLDivElement>(null);
 
   const closeMenus = () => { setMobileMenuOpen(false); setProductsOpen(false); };
   const tryFree = () => { closeMenus(); trackConversion('gic_cta_clicked', { action: 'try_free', placement: 'navigation' }); };
@@ -41,11 +43,27 @@ export default function LandingNav() {
         </Link>
 
         <nav aria-label="Main navigation" className="hidden items-center gap-4 text-sm font-medium text-slate-600 xl:flex">
-          <div className="relative" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setProductsOpen(false); }} onMouseLeave={() => setProductsOpen(false)}>
-            <button type="button" aria-controls="gic-product-nav" aria-expanded={productsOpen} onClick={() => setProductsOpen((open) => !open)} onKeyDown={(event) => { if (event.key === 'Escape') setProductsOpen(false); }} className="flex min-h-11 items-center gap-1 hover:text-slate-950">
+          <div
+            className="relative"
+            onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setProductsOpen(false); }}
+            onMouseLeave={() => {
+              if (productsPanel.current?.contains(document.activeElement)) {
+                productsButton.current?.focus();
+              }
+              setProductsOpen(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && productsOpen) {
+                event.preventDefault();
+                setProductsOpen(false);
+                productsButton.current?.focus();
+              }
+            }}
+          >
+            <button ref={productsButton} type="button" aria-controls="gic-product-nav" aria-expanded={productsOpen} onClick={() => setProductsOpen((open) => !open)} className="flex min-h-11 items-center gap-1 hover:text-slate-950">
               Products <ChevronDown className="h-3.5 w-3.5" />
             </button>
-            <div id="gic-product-nav" className={`absolute left-0 top-full w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl transition ${productsOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
+            <div ref={productsPanel} id="gic-product-nav" inert={!productsOpen} className={`absolute left-0 top-full w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl transition ${productsOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
               {productLinks.map((item) => (
                 <Link key={item.href} href={item.href} onClick={closeMenus} className="block rounded-lg px-3 py-2.5 hover:bg-slate-50">
                   <strong className="block text-slate-900">{item.label}</strong><span className="text-xs text-slate-500">{item.details}</span>

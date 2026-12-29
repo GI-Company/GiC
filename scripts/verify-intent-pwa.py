@@ -14,6 +14,41 @@ def update_button(page):
     return page.get_by_role('button', name='Update now', exact=True)
 
 
+def check_install_prompt(browser):
+    context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block')
+    context.route('**/*', lambda route: route.continue_() if (
+        route.request.method == 'GET' and route.request.url.startswith(ORIGIN + '/')
+    ) else route.abort())
+    page = context.new_page()
+    page_errors = []
+    page.on('pageerror', lambda error: page_errors.append(str(error)))
+    context.route(ORIGIN + '/api/intent', lambda route: route.fulfill(json={'models': ['fast']})
+                  if route.request.method == 'GET' else route.abort())
+    page.goto(ORIGIN + '/intent', wait_until='domcontentloaded')
+    page.get_by_role('button', name='Open sessions and settings').click()
+    menu = page.get_by_role('dialog', name='Sessions and settings')
+    install = menu.get_by_role('button', name='Install chat app')
+    for outcome in ('dismissed', 'unavailable'):
+        page.evaluate("""outcome => {
+            window.installPromptCalls = 0;
+            const offer = new Event('beforeinstallprompt', {cancelable: true});
+            offer.prompt = async () => {
+                window.installPromptCalls++;
+                if (outcome === 'unavailable') throw new Error('Install prompt unavailable');
+            };
+            offer.userChoice = Promise.resolve({outcome: 'dismissed'});
+            window.dispatchEvent(offer);
+        }""", outcome)
+        expect(install).to_be_visible()
+        install.click()
+        assert page.evaluate('window.installPromptCalls') == 1
+        expect(install).to_be_hidden()
+        expect(menu.get_by_text('Install becomes available', exact=False)).to_be_visible()
+    assert not page_errors, page_errors
+    context.close()
+    print('Dismissed and unavailable install prompts are retired without an unhandled error')
+
+
 def check(browser, older_page=False):
     context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     context.set_default_timeout(10000)
@@ -76,6 +111,7 @@ if __name__ == '__main__':
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         try:
+            check_install_prompt(browser)
             check(browser)
             check(browser, older_page=True)
         finally:

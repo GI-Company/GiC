@@ -61,13 +61,17 @@ export default function BitVisionCellEmbed() {
 
   function jumpToDashboard() {
     const iframe = frameRef.current;
-    const panel = iframe?.contentDocument?.querySelector('.layout > aside');
-    if (!iframe || !panel) {
-      iframe?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!iframe) return;
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    const panel = iframe.contentDocument?.getElementById('measurement-dashboard');
+    if (!panel) {
+      iframe.focus({ preventScroll: true });
+      iframe.scrollIntoView({ behavior, block: 'start' });
       return;
     }
+    panel.focus({ preventScroll: true });
     const top = window.scrollY + iframe.getBoundingClientRect().top + panel.getBoundingClientRect().top;
-    window.scrollTo({ top: Math.max(0, top - 86), behavior: 'smooth' });
+    window.scrollTo({ top: Math.max(0, top - 86), behavior });
   }
 
   return (

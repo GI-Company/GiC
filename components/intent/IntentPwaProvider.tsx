@@ -32,7 +32,8 @@ function detectIos() {
 }
 
 export function IntentPwaProvider({ children, version }: { children: ReactNode; version: string }) {
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const installPrompt = useRef<BeforeInstallPromptEvent | null>(null);
+  const [hasInstallPrompt, setHasInstallPrompt] = useState(false);
   const [installed, setInstalled] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const requestedWorker = useRef<ServiceWorker | null>(null);
@@ -43,12 +44,14 @@ export function IntentPwaProvider({ children, version }: { children: ReactNode; 
 
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
-      setInstallPrompt(event as BeforeInstallPromptEvent);
+      installPrompt.current = event as BeforeInstallPromptEvent;
+      setHasInstallPrompt(true);
     };
 
     const onInstalled = () => {
       setInstalled(true);
-      setInstallPrompt(null);
+      installPrompt.current = null;
+      setHasInstallPrompt(false);
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
@@ -155,11 +158,18 @@ export function IntentPwaProvider({ children, version }: { children: ReactNode; 
   }, [version]);
 
   const install = useCallback(async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice.outcome === 'accepted') setInstallPrompt(null);
-  }, [installPrompt]);
+    const prompt = installPrompt.current;
+    if (!prompt) return;
+    // The browser offers one use of each event, even if the user dismisses it.
+    installPrompt.current = null;
+    setHasInstallPrompt(false);
+    try {
+      await prompt.prompt();
+      await prompt.userChoice;
+    } catch {
+      // A browser can withdraw an offer before it is used.
+    }
+  }, []);
 
   const applyUpdate = useCallback(() => {
     const waiting = registration?.waiting;
@@ -182,13 +192,13 @@ export function IntentPwaProvider({ children, version }: { children: ReactNode; 
 
   const value = useMemo<IntentPwaContextValue>(() => ({
     installed,
-    installAvailable: Boolean(installPrompt) && !installed,
-    iosInstallHint: detectIos() && !installed && !installPrompt,
+    installAvailable: hasInstallPrompt && !installed,
+    iosInstallHint: detectIos() && !installed && !hasInstallPrompt,
     updateAvailable,
     install,
     applyUpdate,
     checkForUpdate,
-  }), [installed, installPrompt, updateAvailable, install, applyUpdate, checkForUpdate]);
+  }), [installed, hasInstallPrompt, updateAvailable, install, applyUpdate, checkForUpdate]);
 
   return (
     <IntentPwaContext.Provider value={value}>
