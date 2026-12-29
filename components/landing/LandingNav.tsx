@@ -28,6 +28,7 @@ const primaryLinks = [
 export default function LandingNav() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
   const productsButton = useRef<HTMLButtonElement>(null);
   const productsPanel = useRef<HTMLDivElement>(null);
 
@@ -35,7 +36,21 @@ export default function LandingNav() {
   const tryFree = () => { closeMenus(); trackConversion('gic_cta_clicked', { action: 'try_free', placement: 'navigation' }); };
 
   return (
-    <header className="fixed inset-x-0 top-0 z-50 border-b border-slate-200/90 bg-white/95 backdrop-blur">
+    <header
+      className="fixed inset-x-0 top-0 z-50 border-b border-slate-200/90 bg-white/95 backdrop-blur"
+      onBlur={(event) => {
+        if (mobileMenuOpen && !event.currentTarget.contains(event.relatedTarget)) {
+          setMobileMenuOpen(false);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && mobileMenuOpen && !event.defaultPrevented) {
+          event.preventDefault();
+          setMobileMenuOpen(false);
+          mobileMenuButton.current?.focus();
+        }
+      }}
+    >
       <div className="mx-auto flex h-[72px] max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <Link href="/" onClick={closeMenus} className="flex min-w-0 items-center gap-2.5 text-slate-950">
           <Image src="/images/global-intent-company-icon.png" alt="Global Intent Company" width={34} height={34} priority className="h-[34px] w-[34px] shrink-0 object-contain" />
@@ -77,7 +92,7 @@ export default function LandingNav() {
         <div className="flex shrink-0 items-center gap-2">
           <Link href="/pricing" onClick={closeMenus} className="hidden rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 2xl:inline-flex">Compare plans</Link>
           <Link href="/intent" onClick={tryFree} className="inline-flex rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">Try free</Link>
-          <button type="button" onClick={() => setMobileMenuOpen((open) => !open)} aria-expanded={mobileMenuOpen} aria-controls="gic-mobile-nav" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'} className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 xl:hidden">
+          <button ref={mobileMenuButton} type="button" onClick={() => setMobileMenuOpen((open) => !open)} aria-expanded={mobileMenuOpen} aria-controls="gic-mobile-nav" aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'} className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 xl:hidden">
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
