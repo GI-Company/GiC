@@ -29,9 +29,16 @@ def check_mobile_navigation(browser):
     expect(toggle).to_have_attribute('aria-expanded', 'true')
     navigation.get_by_role('link', name='Contact', exact=True).focus()
     page.keyboard.press('Tab')
-    expect(page.get_by_role('main').locator(':focus')).to_have_count(1)
+    expect(page.get_by_role('main').get_by_role('link', name='Create free account').first).to_be_focused()
     expect(toggle).to_have_attribute('aria-expanded', 'false')
     expect(navigation).to_be_hidden()
+
+    toggle.press('Enter')
+    page.keyboard.press('Tab')
+    expect(first_link).to_be_focused()
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    expect(page.get_by_role('button', name='Products', exact=True)).to_be_focused()
+    expect(toggle).to_have_attribute('aria-expanded', 'false')
     context.close()
 
 

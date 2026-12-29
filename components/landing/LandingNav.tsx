@@ -29,6 +29,7 @@ export default function LandingNav() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
   const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const mobileMenuPanel = useRef<HTMLElement>(null);
   const productsButton = useRef<HTMLButtonElement>(null);
   const productsPanel = useRef<HTMLDivElement>(null);
 
@@ -41,13 +42,21 @@ export default function LandingNav() {
       onBlur={(event) => {
         if (mobileMenuOpen && !event.currentTarget.contains(event.relatedTarget)) {
           setMobileMenuOpen(false);
+          const toggle = mobileMenuButton.current;
+          // Crossing the desktop breakpoint can blur the now-hidden mobile controls.
+          if (!event.relatedTarget && toggle?.getClientRects().length === 0 &&
+              (event.target === toggle || mobileMenuPanel.current?.contains(event.target))) {
+            productsButton.current?.focus();
+          }
         }
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && mobileMenuOpen && !event.defaultPrevented) {
           event.preventDefault();
           setMobileMenuOpen(false);
-          mobileMenuButton.current?.focus();
+          const toggle = mobileMenuButton.current;
+          const focusTarget = toggle?.getClientRects().length ? toggle : productsButton.current;
+          focusTarget?.focus();
         }
       }}
     >
@@ -99,7 +108,7 @@ export default function LandingNav() {
       </div>
 
       {mobileMenuOpen && (
-        <nav id="gic-mobile-nav" aria-label="Mobile navigation" className="absolute inset-x-0 top-full max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain border-t border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700 shadow-lg xl:hidden">
+        <nav ref={mobileMenuPanel} id="gic-mobile-nav" aria-label="Mobile navigation" className="absolute inset-x-0 top-full max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain border-t border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700 shadow-lg xl:hidden">
           <div className="mx-auto grid max-w-7xl gap-1">
             <p className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-blue-700">Products</p>
             {productLinks.map((item) => <Link key={item.href} href={item.href} onClick={closeMenus} className="rounded-lg px-3 py-2.5 hover:bg-slate-50">{item.label}</Link>)}
