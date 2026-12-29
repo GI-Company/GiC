@@ -86,8 +86,22 @@ def check(browser):
         download.click()
     assert Path(saved.value.path()).read_bytes() == BODY.encode()
     expect(fallback).to_have_count(0)
+    page.evaluate("""() => {
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+            HTMLAnchorElement.prototype.click = click;
+        };
+    }""")
+    download.click()
+    expect(fallback).to_have_count(0)
+    manual = page.get_by_role('button', name='Copy JSON manually')
+    manual.click()
+    expect(manual).to_have_attribute('aria-expanded', 'true')
+    expect(fallback).to_have_value(BODY)
+    manual.click()
+    expect(fallback).to_have_count(0)
     page.close()
-    print('Saved snapshot download fallbacks preserve verified bytes and clear on refresh and successful retry')
+    print('Snapshot copy survives synchronous and silent download failures and clears on refresh and retry')
 
 
 if __name__ == '__main__':
