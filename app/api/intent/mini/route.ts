@@ -13,7 +13,10 @@ const MAX_REQUEST_BYTES = 48 * 1024;
 class OversizedRequest extends Error {}
 
 async function readRequest(req: NextRequest) {
-  if (Number(req.headers.get('content-length')) > MAX_REQUEST_BYTES) throw new OversizedRequest();
+  if (Number(req.headers.get('content-length')) > MAX_REQUEST_BYTES) {
+    void req.body?.cancel().catch(() => undefined);
+    throw new OversizedRequest();
+  }
   if (!req.body) return '';
 
   const reader = req.body.getReader();

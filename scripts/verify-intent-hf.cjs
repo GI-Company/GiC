@@ -113,22 +113,24 @@ test('serialized prompt size does not cut the documented 8000-character allowanc
 });
 
 test('oversized streamed research requests are stopped before quota or inference', async () => {
-  const h = harness();
-  let canceled = false;
-  const body = new ReadableStream({
-    start(controller) { controller.enqueue(new Uint8Array(50_000)); },
-    cancel() { canceled = true; },
-  });
-  const request = new NextRequest('https://gic.test/api/intent/mini', {
-    method: 'POST', duplex: 'half',
-    headers: {origin: 'https://gic.test', 'content-type': 'application/json'},
-    body,
-  });
-  const response = await h.load('app/api/intent/mini/route').POST(request);
-  assert.equal(response.status, 413);
-  assert.equal(canceled, true);
-  assert.equal(h.quota, 0);
-  assert.equal(h.calls.length, 0);
+  for (const declared of [false, true]) {
+    const h = harness();
+    let canceled = false;
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(declared ? 1 : 50_000)); },
+      cancel() { canceled = true; },
+    });
+    const headers = {origin: 'https://gic.test', 'content-type': 'application/json'};
+    if (declared) headers['content-length'] = '50000';
+    const request = new NextRequest('https://gic.test/api/intent/mini', {
+      method: 'POST', duplex: 'half', headers, body,
+    });
+    const response = await h.load('app/api/intent/mini/route').POST(request);
+    assert.equal(response.status, 413);
+    assert.equal(canceled, true);
+    assert.equal(h.quota, 0);
+    assert.equal(h.calls.length, 0);
+  }
 });
 test('origin validation supports incoming custom hostnames without allowing other origins',async()=>{
   const h=harness({token:''}),route=h.load('app/api/intent/mini/route');
