@@ -29,6 +29,7 @@ export default function LandingNav() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
   const productsButton = useRef<HTMLButtonElement>(null);
+  const productsPanel = useRef<HTMLDivElement>(null);
 
   const closeMenus = () => { setMobileMenuOpen(false); setProductsOpen(false); };
   const tryFree = () => { closeMenus(); trackConversion('gic_cta_clicked', { action: 'try_free', placement: 'navigation' }); };
@@ -45,7 +46,12 @@ export default function LandingNav() {
           <div
             className="relative"
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setProductsOpen(false); }}
-            onMouseLeave={() => setProductsOpen(false)}
+            onMouseLeave={() => {
+              if (productsPanel.current?.contains(document.activeElement)) {
+                productsButton.current?.focus();
+              }
+              setProductsOpen(false);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Escape' && productsOpen) {
                 event.preventDefault();
@@ -57,7 +63,7 @@ export default function LandingNav() {
             <button ref={productsButton} type="button" aria-controls="gic-product-nav" aria-expanded={productsOpen} onClick={() => setProductsOpen((open) => !open)} className="flex min-h-11 items-center gap-1 hover:text-slate-950">
               Products <ChevronDown className="h-3.5 w-3.5" />
             </button>
-            <div id="gic-product-nav" inert={!productsOpen} className={`absolute left-0 top-full w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl transition ${productsOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
+            <div ref={productsPanel} id="gic-product-nav" inert={!productsOpen} className={`absolute left-0 top-full w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl transition ${productsOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
               {productLinks.map((item) => (
                 <Link key={item.href} href={item.href} onClick={closeMenus} className="block rounded-lg px-3 py-2.5 hover:bg-slate-50">
                   <strong className="block text-slate-900">{item.label}</strong><span className="text-xs text-slate-500">{item.details}</span>
