@@ -36,6 +36,20 @@ def check(browser):
     # Count writes across the checking-to-guest transition without changing time.
     page.add_init_script("""
         window.linkWrites = 0;
+        window.structureFetchSelection = [];
+        const fetch = window.fetch.bind(window);
+        window.fetch = (...args) => {
+            const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+            if (url?.startsWith('/api/virtual-lab/structure?')) {
+                const selected = document.querySelector(
+                    'nav[aria-label="VirtualLab scientific workspaces"] button[aria-current="page"]'
+                );
+                window.structureFetchSelection.push(
+                    Boolean(selected?.textContent.includes('Multi-scale biology'))
+                );
+            }
+            return fetch(...args);
+        };
         const save = Storage.prototype.setItem;
         Storage.prototype.setItem = function(key, value) {
             if (key === 'gic-lab-share-v1') window.linkWrites++;
@@ -118,9 +132,11 @@ def check(browser):
     assert not structure_requests, 'Opening an optical settings link fetched coordinates in a hidden panel'
     navigation = page.get_by_role('navigation', name='VirtualLab scientific workspaces')
     structure = navigation.get_by_role('button', name='Multi-scale biology')
-    with page.expect_response(lambda response: response.url.startswith(ORIGIN + '/api/virtual-lab/structure?')):
+    with page.expect_request(lambda request: request.url.startswith(ORIGIN + '/api/virtual-lab/structure?')):
         structure.click()
     expect(page.get_by_role('heading', name='PDB reference structure viewer')).to_be_visible()
+    selected_at_fetch = page.evaluate('window.structureFetchSelection')
+    assert selected_at_fetch and all(selected_at_fetch), selected_at_fetch
     page.get_by_role('navigation', name='World scale').get_by_role('button', name='Tissue').click()
     navigation.get_by_role('button', name='File analysis').click()
     structure.click()
