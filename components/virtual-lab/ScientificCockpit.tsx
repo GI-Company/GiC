@@ -72,6 +72,11 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
 }){
  const [tab,setTab]=useState<Tab>(activeTab || 'structure');
  useEffect(()=>{if(activeTab)setTab(activeTab);},[activeTab]);
+ const structureVisible=tab==='structure'&&(!embedded||activeTab==='structure');
+ const [openedStructure,setOpenedStructure]=useState(structureVisible);
+ useEffect(()=>{
+  if(structureVisible)setOpenedStructure(true);
+ },[structureVisible]);
  const [shared,setShared]=useState<SharedLabSettings|null>(null);
  const [shareError,setShareError]=useState('');
  useEffect(()=>{
@@ -199,7 +204,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
     </div>
   <div role="tabpanel" aria-label={embedded ? tabs.find(item=>item.id===tab)?.label : undefined} id={'lab-panel-'+tab} aria-labelledby={embedded ? undefined : 'lab-tab-'+tab} className="min-w-0">
    <div hidden={tab!=='simulation'}><VirtualLabWorkbench accessToken={accessToken} onEvidence={e=>record('RK4 experiment','SIMULATED',e.protocol.parameter+' · '+e.runs+' trajectories · '+e.sha256.slice(0,12)+'…',e)}/></div>
-   <div hidden={tab!=='structure'}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>
+   {(structureVisible||openedStructure) && <div hidden={!structureVisible}><MultiScaleWorld accessToken={accessToken} onFormula={value=>{updateFormula(value);setTab('mass');onTabChange?.('mass');}}/></div>}
    <div hidden={tab!=='rhodopsin'}><RhodopsinWorkbench key={shared?.tool==='rho'?JSON.stringify(shared.settings):'default-rho'} initialSettings={shared?.tool==='rho'?shared.settings:undefined} accessToken={accessToken} onEvidence={value=>record('RHO model','SIMULATED','Approved four-state RK4 simulation',value)}/></div>
    <div hidden={tab!=='optics'}><OpticalSandbox key={shared?.tool==='optics'?JSON.stringify(shared.settings):'default-optics'} initialSettings={shared?.tool==='optics'?shared.settings:undefined} onEvidence={value=>record('Optical sandbox','SIMULATED','Generated a synthetic optical frame',value)}/></div>
    {tab==='mass'&&<section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
