@@ -1,4 +1,5 @@
 """Verify result export in Chromium against a local build, with synthetic inference."""
+import json
 import os
 from pathlib import Path
 
@@ -11,7 +12,10 @@ def check_export(browser):
     context = browser.new_context(accept_downloads=True, service_workers='block')
     context.add_init_script("""
         Object.defineProperty(navigator, 'clipboard', {
-            value: { writeText: async () => { throw new Error('Permission denied'); } }
+            value: { writeText: async () => {
+                if (window.deferCopy) return new Promise(resolve => { window.finishCopy = resolve; });
+                throw new Error('Permission denied');
+            } }
         });
     """)
     context.route('**/*', lambda route: route.continue_() if (
@@ -22,14 +26,15 @@ def check_export(browser):
 
     def reply(route):
         requests.append(route.request.post_data_json)
-        done = len(requests) == 1
+        frames = [{'text': 'Synthetic output π', 'done': True},
+                  {'text': '', 'done': True}, {'text': 'Partial output', 'done': False}]
         route.fulfill(content_type='application/x-ndjson',
-                      body='{"text":"Synthetic output π","done":' + str(done).lower() + '}\n')
+                      body=json.dumps(frames[len(requests) - 1], ensure_ascii=False) + '\n')
 
     page.route(ORIGIN + '/api/intent/mini', reply)
     page.goto(ORIGIN + '/intent/mini?checkpoint=sft1000')
     prompt = page.get_by_role('textbox', name='Your prompt')
-    prompt.fill('Compare two synthetic results')
+    prompt.fill('  Compare two synthetic results  ')
     page.get_by_label('Temperature').fill('0.60')
     page.get_by_label('Top-K').fill('32')
     page.get_by_label('Maximum new tokens').fill('40')
@@ -56,6 +61,20 @@ def check_export(browser):
     assert '/intent/mini?checkpoint=sft1000' in contents
     assert 'Draft for the next run' not in contents
     assert len(requests) == 1
+    assert requests[0]['message'] == 'Compare two synthetic results'
+
+    page.evaluate('window.deferCopy = true')
+    page.get_by_role('button', name='Copy result as Markdown').click()
+    page.wait_for_function('typeof window.finishCopy === "function"')
+    generate.click()
+    expect(page.get_by_text('No text returned.', exact=True)).to_be_visible()
+    expect(page.get_by_role('status').filter(has_text='Complete')).to_be_visible()
+    expect(export).to_be_visible()
+    page.evaluate('window.finishCopy()')
+    expect(page.get_by_role('region', name='Model response').get_by_role('status')).to_have_text('')
+    with page.expect_download() as empty_export:
+        export.click()
+    assert '## Output\n\n\n\nTemperature: 0.8' in Path(empty_export.value.path()).read_text(encoding='utf-8')
 
     generate.click()
     expect(page.get_by_role('alert').filter(has_text='stream ended before completion')).to_be_visible()
