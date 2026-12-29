@@ -32,16 +32,17 @@ function ReadingSummary({ snapshot }: { snapshot:Snapshot }) {
 
 function Review({snapshot,index,select}:{snapshot:Snapshot;index:number;select:(index:number)=>void}) {
   const entry = snapshot.events[index];
-  const [error,setError] = useState(false);
+  const [copyView,setCopyView] = useState<'closed'|'manual'|'failed'>('closed');
+  const filename = 'virtual-lab-' + snapshot.id + '.json';
   function download() {
-    setError(false);
+    setCopyView('closed');
     try {
       const url = URL.createObjectURL(new Blob([snapshot.body],{type:'application/json'}));
       try {
         const link=document.createElement('a');
-        link.href=url; link.download='virtual-lab-'+snapshot.id+'.json'; link.click();
+        link.href=url; link.download=filename; link.click();
       } finally { setTimeout(()=>URL.revokeObjectURL(url),1000); }
-    } catch { setError(true); }
+    } catch { setCopyView('failed'); }
   }
   return <article className="min-w-0 break-words rounded-xl border border-slate-200 bg-white p-4">
     <p className="text-xs font-semibold text-emerald-800">SHA-256 matched · {snapshot.events.length} entries</p>
@@ -64,8 +65,19 @@ function Review({snapshot,index,select}:{snapshot:Snapshot;index:number;select:(
       <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(entry.payload,null,2)}</pre>
     </details>
     <ReadingSummary snapshot={snapshot}/>
-    <button type="button" className={button+' mt-3'} onClick={download}><Download size={15}/> Download JSON</button>
-    {error && <p role="alert">Could not start the download. Check browser permissions.</p>}
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button type="button" className={button} onClick={download}><Download size={15}/> Download JSON</button>
+      <button type="button" className={button} aria-expanded={copyView !== 'closed'}
+        onClick={()=>setCopyView(copyView === 'closed' ? 'manual' : 'closed')}>Copy JSON manually</button>
+    </div>
+    {copyView !== 'closed' && <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+      {copyView === 'failed' && <p role="alert">The download could not start.</p>}
+      <p>Copy the JSON below and save it as <code className="break-all">{filename}</code>.</p>
+      <label className="mt-2 block font-semibold">Copy snapshot JSON
+        <textarea readOnly rows={6} value={snapshot.body} onFocus={event=>event.currentTarget.select()}
+          className={field+' font-mono text-sm'} />
+      </label>
+    </div>}
   </article>;
 }
 
