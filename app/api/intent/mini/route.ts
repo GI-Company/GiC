@@ -8,6 +8,36 @@ export const maxDuration = 300;
 const endpoint = 'https://hdhhhgfc-intent-rlse-v2.hf.space/gradio_api/call/generate';
 const headers = { 'Cache-Control': 'no-store' };
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers });
+// JSON can use six bytes per prompt code unit, plus the request envelope.
+const MAX_REQUEST_BYTES = 48 * 1024;
+class OversizedRequest extends Error {}
+
+async function readRequest(req: NextRequest) {
+  if (Number(req.headers.get('content-length')) > MAX_REQUEST_BYTES) {
+    void req.body?.cancel().catch(() => undefined);
+    throw new OversizedRequest();
+  }
+  if (!req.body) return '';
+
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let bytes = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_REQUEST_BYTES) throw new OversizedRequest();
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch (error) {
+    void reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 export async function POST(req: NextRequest) {
   // Next may normalize the internal URL to localhost; use the incoming Host.
@@ -18,10 +48,10 @@ export async function POST(req: NextRequest) {
   if (!token) return fail('Authenticated inference is not configured. Set HF_TOKEN on the server and redeploy.', 503);
   let data: unknown[];
   try {
-    const text = await req.text();
-    if (text.length > 12000) return fail('Request is too large.', 413);
+    const text = await readRequest(req);
     data = inferenceInput(JSON.parse(text));
   } catch (cause) {
+    if (cause instanceof OversizedRequest) return fail('Request is too large.', 413);
     return fail(cause instanceof SyntaxError ? 'Invalid JSON.' : cause instanceof Error ? cause.message : 'Invalid request.', 400);
   }
   // Keep the public research studio public, but protect the shared HF account quota.
