@@ -134,7 +134,8 @@ test('copied INTENT cURL keeps HTTP error details and exits unsuccessfully', asy
       'http://127.0.0.1:' + server.address().port + '/api/intent/mini',
     );
     const result = await new Promise(resolve => {
-      execFile('bash', ['-c', example], { timeout: 5000 }, (failure, stdout) => {
+      const env = { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' };
+      execFile('bash', ['-c', example], { timeout: 5000, env }, (failure, stdout) => {
         resolve({ code: failure?.code ?? 0, stdout });
       });
     });
