@@ -18,7 +18,7 @@ export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheck
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('Ready');
   const [error, setError] = useState('');
-  const [copyStatus, setCopyStatus] = useState('');
+  const [exportStatus, setExportStatus] = useState('');
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
     try { const draft = takeEntryPrompt(sessionStorage, checkpoint); if (draft) setPrompt(current => current || draft); }
@@ -31,7 +31,7 @@ export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheck
     if (active.current || !prompt.trim()) return;
     const controller = new AbortController();
     active.current = controller;
-    setBusy(true); setError(''); setAnswer(''); setSubmitted(prompt.trim()); setCopyStatus(''); setRunSettings({ temperature, topK, maxTokens }); setStatus('Connecting…');
+    setBusy(true); setError(''); setAnswer(''); setSubmitted(prompt.trim()); setExportStatus(''); setRunSettings({ temperature, topK, maxTokens }); setStatus('Connecting…');
     try {
       const response = await fetch('/api/intent/mini', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -57,11 +57,30 @@ export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheck
     } finally { active.current = null; setBusy(false); }
   }
 
-  async function exportMarkdown() {
+  function resultMarkdown() {
+    return `# GIC INTENT ${INTENT_CHECKPOINTS[checkpoint].label}\n\nExperimental model output; independently verify claims.\n\n## Prompt\n\n${submitted}\n\n## Output\n\n${answer}\n\nTemperature: ${runSettings.temperature}; top-K: ${runSettings.topK}; max new tokens: ${runSettings.maxTokens}.\n\nGenerated via Global Intent Company · https://www.globalintentcompany.space/intent/mini?checkpoint=${checkpoint}`;
+  }
+
+  async function copyMarkdown() {
     try {
-      await navigator.clipboard.writeText(`# GIC INTENT ${INTENT_CHECKPOINTS[checkpoint].label}\n\nExperimental model output; independently verify claims.\n\n## Prompt\n\n${submitted}\n\n## Output\n\n${answer}\n\nTemperature: ${runSettings.temperature}; top-K: ${runSettings.topK}; max new tokens: ${runSettings.maxTokens}.\n\nGenerated via Global Intent Company · https://www.globalintentcompany.space/intent/mini?checkpoint=${checkpoint}`);
-      setCopyStatus('Markdown copied.'); trackConversion('gic_result_exported', { tool: checkpoint, format: 'markdown' });
-    } catch { setCopyStatus('Clipboard unavailable. Select and copy the output.'); }
+      await navigator.clipboard.writeText(resultMarkdown());
+      setExportStatus('Markdown copied.');
+      trackConversion('gic_result_exported', { tool: checkpoint, format: 'markdown' });
+    } catch { setExportStatus('Clipboard unavailable. Download the Markdown file instead.'); }
+  }
+
+  function downloadMarkdown() {
+    try {
+      const file = new Blob([resultMarkdown()], { type: 'text/markdown;charset=utf-8' });
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(file);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      link.href = url;
+      link.download = `gic-intent-${checkpoint}.md`;
+      link.click();
+      setExportStatus('Markdown download started.');
+      trackConversion('gic_result_exported', { tool: checkpoint, format: 'markdown' });
+    } catch { setExportStatus('Markdown download could not start. You can still copy the result.'); }
   }
   return <div className="ph-no-capture p-4 sm:p-6" data-ph-mask="true" data-ph-no-capture="true">
     <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
@@ -93,8 +112,13 @@ export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheck
     {submitted ? <section aria-label="Model response" aria-busy={busy} className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <p className="whitespace-pre-wrap break-words text-sm font-medium">{submitted}</p>
       <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-7">{answer || (busy ? 'Waiting for the model…' : 'No text returned.')}</p>
-      {answer && !busy && status === 'Complete' ? <button type="button" onClick={() => void exportMarkdown()} className="mt-4 min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">Copy result as Markdown</button> : null}
-      <p role="status" className="mt-2 text-xs text-slate-600">{copyStatus}</p>
+      {answer && !busy && status === 'Complete' ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" onClick={() => void copyMarkdown()} className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">Copy result as Markdown</button>
+          <button type="button" onClick={downloadMarkdown} className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">Download result as Markdown</button>
+        </div>
+      ) : null}
+      <p role="status" className="mt-2 text-xs text-slate-600">{exportStatus}</p>
     </section> : null}
     <p className="mt-4 text-xs leading-5 text-slate-500">Stopping closes your stream. A GPU task already running may still finish on Hugging Face.</p>
     <InferenceExamples checkpoint={checkpoint} message={prompt} temperature={temperature} topK={topK} maxTokens={maxTokens}/>
