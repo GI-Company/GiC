@@ -30,8 +30,10 @@ def check_install_prompt(browser):
     install = menu.get_by_role('button', name='Install chat app')
     for outcome in ('dismissed', 'unavailable'):
         page.evaluate("""outcome => {
+            window.installPromptCalls = 0;
             const offer = new Event('beforeinstallprompt', {cancelable: true});
             offer.prompt = async () => {
+                window.installPromptCalls++;
                 if (outcome === 'unavailable') throw new Error('Install prompt unavailable');
             };
             offer.userChoice = Promise.resolve({outcome: 'dismissed'});
@@ -39,6 +41,7 @@ def check_install_prompt(browser):
         }""", outcome)
         expect(install).to_be_visible()
         install.click()
+        assert page.evaluate('window.installPromptCalls') == 1
         expect(install).to_be_hidden()
         expect(menu.get_by_text('Install becomes available', exact=False)).to_be_visible()
     assert not page_errors, page_errors
