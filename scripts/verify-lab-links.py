@@ -11,6 +11,7 @@ LINK = '#lab=v1&tool=optics&exposure=25&laser=65&gain='
 def check(browser):
     page = browser.new_page(viewport={'width': 1280, 'height': 860}, service_workers='block')
     unexpected = []
+    structure_requests = []
 
     def handle(route):
         request = route.request
@@ -22,6 +23,7 @@ def check(browser):
         elif request.url == ORIGIN + '/auth/v1/user':
             route.fulfill(json={'id': 'fixture'})
         elif request.url.startswith(ORIGIN + '/api/virtual-lab/structure?'):
+            structure_requests.append(request.url)
             route.fulfill(status=503, json={})
         elif request.url.startswith(ORIGIN + '/rest/v1/loosemouth_user_preferences?'):
             route.fulfill(json=[{'data_collection_enabled': False}])
@@ -113,6 +115,16 @@ def check(browser):
     expect(page.get_by_text('Settings link copied.', exact=False)).to_be_visible()
     expect(manual).to_have_count(0)
     assert page.evaluate('window.copiedSettings') == LAB + LINK + newest
+    assert not structure_requests, 'Opening an optical settings link fetched coordinates in a hidden panel'
+    navigation = page.get_by_role('navigation', name='VirtualLab scientific workspaces')
+    structure = navigation.get_by_role('button', name='Multi-scale biology')
+    with page.expect_response(lambda response: response.url.startswith(ORIGIN + '/api/virtual-lab/structure?')):
+        structure.click()
+    expect(page.get_by_role('heading', name='PDB reference structure viewer')).to_be_visible()
+    page.get_by_role('navigation', name='World scale').get_by_role('button', name='Tissue').click()
+    navigation.get_by_role('button', name='File analysis').click()
+    structure.click()
+    expect(page.get_by_role('heading', name='Retinal tissue concept map')).to_be_visible()
     if unexpected:
         raise AssertionError('Unexpected non-GET request')
     page.close()
