@@ -96,6 +96,40 @@ test('missing tokens, cross-origin requests and invalid inputs never consume sha
 test('persistent quota denies exhausted callers and unconfigured deployments before inference',async()=>{
   for(const [config,status] of [[{allowed:false},429],[{configured:false},503]]){const h=harness(config);assert.equal((await h.load('app/api/intent/mini/route').POST(req())).status,status);assert.equal(h.calls.length,0);}
 });
+test('serialized prompt size does not cut the documented 8000-character allowance', async () => {
+  const h = harness();
+  upstream(h, ['event: complete\ndata: ["ok"]\n\n']);
+  const message = '繁'.repeat(8000);
+  const request = new NextRequest('https://gic.test/api/intent/mini', {
+    method: 'POST',
+    headers: {origin: 'https://gic.test', 'content-type': 'application/json'},
+    body: '{"checkpoint":"facts500","message":"' + '\\u7e41'.repeat(8000) + '"}',
+  });
+  const response = await h.load('app/api/intent/mini/route').POST(request);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /"done":true/);
+  assert.equal(JSON.parse(h.calls[0][1].body).data[0], message);
+  assert.equal(h.quota, 1);
+});
+
+test('oversized streamed research requests are stopped before quota or inference', async () => {
+  const h = harness();
+  let canceled = false;
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array(50_000)); },
+    cancel() { canceled = true; },
+  });
+  const request = new NextRequest('https://gic.test/api/intent/mini', {
+    method: 'POST', duplex: 'half',
+    headers: {origin: 'https://gic.test', 'content-type': 'application/json'},
+    body,
+  });
+  const response = await h.load('app/api/intent/mini/route').POST(request);
+  assert.equal(response.status, 413);
+  assert.equal(canceled, true);
+  assert.equal(h.quota, 0);
+  assert.equal(h.calls.length, 0);
+});
 test('origin validation supports incoming custom hostnames without allowing other origins',async()=>{
   const h=harness({token:''}),route=h.load('app/api/intent/mini/route');
   const request=new NextRequest('http://localhost:3012/api/intent/mini',{method:'POST',headers:{host:'127.0.0.1:3012',origin:'http://127.0.0.1:3012','content-type':'application/json'},body:JSON.stringify(payload)});
