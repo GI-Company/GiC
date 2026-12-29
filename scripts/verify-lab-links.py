@@ -89,14 +89,30 @@ def check(browser):
     manual = page.get_by_role('textbox', name='Copy settings link manually')
     expect(manual).to_have_value(LAB + LINK + '4')
     expect(manual).to_have_attribute('readonly', '')
+    gain.press('ArrowRight')
+    edited = gain.input_value()
+    assert edited != '4'
+    expect(manual).to_have_count(0)
 
+    page.evaluate("""() => {
+        navigator.clipboard.writeText = () => new Promise((_, reject) => {
+            window.rejectOldClipboardWrite = reject;
+        });
+    }""")
+    copy.click()
+    page.wait_for_function('typeof window.rejectOldClipboardWrite === "function"')
+    gain.press('ArrowRight')
+    newest = gain.input_value()
+    assert newest != edited
     page.evaluate("""() => {
         navigator.clipboard.writeText = async text => { window.copiedSettings = text; };
     }""")
     copy.click()
     expect(page.get_by_text('Settings link copied.', exact=False)).to_be_visible()
+    page.evaluate("async () => { window.rejectOldClipboardWrite(new Error('Clipboard denied')); await Promise.resolve(); }")
+    expect(page.get_by_text('Settings link copied.', exact=False)).to_be_visible()
     expect(manual).to_have_count(0)
-    assert page.evaluate('window.copiedSettings') == LAB + LINK + '4'
+    assert page.evaluate('window.copiedSettings') == LAB + LINK + newest
     if unexpected:
         raise AssertionError('Unexpected non-GET request')
     page.close()
