@@ -20,6 +20,7 @@ def check_products_disclosure(browser):
 
     products.press('Enter')
     expect(products).to_have_attribute('aria-expanded', 'true')
+    expect(links.first).to_be_visible()
     for index in range(5):
         page.keyboard.press('Tab')
         expect(links.nth(index)).to_be_focused()
@@ -41,6 +42,17 @@ def check_products_disclosure(browser):
         page.keyboard.press('Tab')
     expect(developers).to_be_focused()
     expect(products).to_have_attribute('aria-expanded', 'false')
+
+    products.hover()
+    products.press('Enter')
+    expect(links.first).to_be_visible()
+    page.keyboard.press('Tab')
+    expect(links.first).to_be_focused()
+    page.mouse.move(2, 110)
+    expect(products).to_have_attribute('aria-expanded', 'false')
+    expect(products).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(developers).to_be_focused()
     context.close()
 
 
