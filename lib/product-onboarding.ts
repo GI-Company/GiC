@@ -36,7 +36,7 @@ export function inferenceExamples(payload: ReturnType<typeof miniRequest>) {
   const json = JSON.stringify(payload);
   return {
     curl: [
-      `curl -N ${shellQuote(url)}`,
+      `curl --no-buffer --fail-with-body --max-time 260 ${shellQuote(url)}`,
       "  -H 'Origin: https://www.globalintentcompany.space'",
       "  -H 'Content-Type: application/json'",
       `  --data-raw ${shellQuote(json)}`,

@@ -114,3 +114,33 @@ ${example.split('\n').map(line => '    ' + line).join('\n')}
     assert.equal(failed.stdout, '');
   }
 });
+
+test('copied INTENT cURL keeps HTTP error details and exits unsuccessfully', async () => {
+  const { createServer } = require('node:http');
+  const { execFile } = require('node:child_process');
+  const { once } = require('node:events');
+  const { miniRequest, inferenceExamples } = load('lib/product-onboarding');
+  const error = '{"error":"Research studio limit reached."}';
+  const server = createServer((request, response) => {
+    request.resume();
+    response.writeHead(429, { 'Content-Type': 'application/json' });
+    response.end(error);
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const example = inferenceExamples(miniRequest('facts500')).curl.replace(
+      'https://www.globalintentcompany.space/api/intent/mini',
+      'http://127.0.0.1:' + server.address().port + '/api/intent/mini',
+    );
+    const result = await new Promise(resolve => {
+      execFile('bash', ['-c', example], { timeout: 5000 }, (failure, stdout) => {
+        resolve({ code: failure?.code ?? 0, stdout });
+      });
+    });
+    assert.equal(result.stdout, error);
+    assert.equal(result.code, 22);
+  } finally {
+    server.close();
+  }
+});
