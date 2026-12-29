@@ -19,6 +19,10 @@ def check(browser):
             route.abort()
         elif request.url == ORIGIN + '/api/virtual-lab':
             route.fulfill(json={'authorized': True, 'tier': 'researcher', 'accountId': 'fixture'})
+        elif request.url == ORIGIN + '/auth/v1/user':
+            route.fulfill(json={'id': 'fixture'})
+        elif request.url.startswith(ORIGIN + '/api/virtual-lab/structure?'):
+            route.fulfill(status=503, json={})
         elif request.url.startswith(ORIGIN + '/rest/v1/loosemouth_user_preferences?'):
             route.fulfill(json=[{'data_collection_enabled': False}])
         elif request.url.startswith(ORIGIN + '/'):
@@ -73,10 +77,30 @@ def check(browser):
     expect(page.get_by_text('This settings link is invalid', exact=False)).to_be_visible()
     expect(gain).to_have_value('4')
     expect(page.get_by_text('Session frames', exact=False)).to_have_count(0)
+
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {writeText: async () => { throw new Error('Clipboard denied'); }}
+        });
+    }""")
+    copy = page.get_by_role('button', name='Copy settings link', exact=True)
+    copy.click()
+    manual = page.get_by_role('textbox', name='Copy settings link manually')
+    expect(manual).to_have_value(LAB + LINK + '4')
+    expect(manual).to_have_attribute('readonly', '')
+
+    page.evaluate("""() => {
+        navigator.clipboard.writeText = async text => { window.copiedSettings = text; };
+    }""")
+    copy.click()
+    expect(page.get_by_text('Settings link copied.', exact=False)).to_be_visible()
+    expect(manual).to_have_count(0)
+    assert page.evaluate('window.copiedSettings') == LAB + LINK + '4'
     if unexpected:
         raise AssertionError('Unexpected non-GET request')
     page.close()
-    print('Guest gate, authorized deep link, navigation, invalid input and no automatic runs passed')
+    print('Guest gate, authorized deep link, clipboard fallback and retry, invalid input and no automatic runs passed')
 
 
 if __name__ == '__main__':
