@@ -35,7 +35,7 @@ META = {
 }
 
 
-def check(browser, compare=False):
+def check(browser, compare=False, paired=False):
     rows = [dict(META, body=BODY)]
     if compare:
         data = json.loads(BODY)
@@ -52,6 +52,17 @@ def check(browser, compare=False):
                          body=body, sha256=hashlib.sha256(body.encode()).hexdigest()))
 
         rows.append(dict(META, id='c3333333-3333-3333-3333-333333333333', slot=3, body=BODY))
+
+        if paired:
+            rows.pop()
+            data['dataset']['readings'] = [
+                dict(index=i, channel=name, unit=unit, time=None, value=value)
+                for i, (name, unit, value) in enumerate([
+                    ('Y', 'V', 4), ('X', 'mV', 50), ('X', 'V', 8), ('Y', 'V', 6)
+                ])
+            ]
+            body = json.dumps(data)
+            rows[0] = dict(META, body=body, sha256=hashlib.sha256(body.encode()).hexdigest())
 
     page = browser.new_page(service_workers='block', viewport={'width': 390, 'height': 844})
 
@@ -79,9 +90,22 @@ def check(browser, compare=False):
     expect(page.get_by_text('SHA-256 matched', exact=False)).to_be_visible()
     if compare:
         page.get_by_role('button', name='Compare B').first.press('Enter')
+        page.get_by_label('Inspect entry').first.select_option('0')
         page.get_by_label('Inspect entry').nth(1).select_option('0')
         expect(page.get_by_text('These two entries have identical recorded payloads.')).to_be_visible()
         coverage = page.get_by_role('region', name='Attached readings')
+        if paired:
+            match = coverage.get_by_role('combobox', name='Compare channel and unit')
+            expect(match.locator('option')).to_have_text(['Y · V', 'X · V'])
+            expect(coverage).to_contain_text('A: 2 samples · Mean 5')
+            expect(coverage).to_contain_text('B: 1 sample · Mean 1')
+            match.press('End')
+            expect(coverage).to_contain_text('A: 1 sample · Mean 8')
+            expect(coverage).to_contain_text('B: 1 sample · Mean 0')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.close()
+            print('Snapshot comparison matches reordered channels and excludes mismatched units')
+            return
         expect(coverage).to_contain_text('A: No readings attached')
         expect(coverage).to_contain_text('B: 2 accepted · 1 rejected')
         expect(coverage).to_contain_text('Statistics exclude rejected rows')
@@ -148,3 +172,4 @@ if __name__ == '__main__':
         with playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH')) as browser:
             check(browser)
             check(browser, compare=True)
+            check(browser, compare=True, paired=True)

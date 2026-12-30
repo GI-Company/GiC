@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseInstrumentBytes, instrumentSeries } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
+const { parseInstrumentBytes, instrumentSeries, matchedInstrumentSeries } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
 
 for (const [filename, source] of [
   ['units.csv', 'value,unit\n1,µC\n99,°C'],
@@ -209,4 +209,15 @@ test('JSONL rejection examples are bounded independently of the full count', () 
     { record: 5, reason: 'Use a JSON object for each reading.' },
     { record: 6, reason: 'Supply a numeric measurement within range.' },
   ]);
+});
+
+test('comparison uses exact channel and unit pairs, preserving baseline and sample order', () => {
+  const a = parseInstrumentBytes(Buffer.from('channel,unit,value\nX,V,1\nY,A,2\nX,V,3'), 'a.csv');
+  const b = parseInstrumentBytes(Buffer.from('channel,unit,value\nY,A,4\nX,mV,5\nX,V,6'), 'b.csv');
+  const matches = matchedInstrumentSeries(a.readings, b.readings);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(Array.from(matches[0].left, row => row.value), [1, 3]);
+  assert.equal(matches[0].right[0].value, 6);
+  assert.equal(matches[1].right[0].value, 4);
+  assert.equal(matchedInstrumentSeries(a.readings, [b.readings[1]]).length, 0);
 });
