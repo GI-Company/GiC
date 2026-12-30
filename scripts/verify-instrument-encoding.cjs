@@ -183,3 +183,30 @@ test('instrument imports reject nonzero readings and times that round to zero', 
     assert.deepEqual(Array.from(data.readings, r => [r.value, r.time]), [[-0, 0], [Number.MIN_VALUE, 1]]);
   }
 });
+
+test('partial CSV imports identify rejected data records without exposing cell contents', () => {
+  const data = importCsv('value,time,note\n1,0,"two\nlines"\n\n  \t\nprivate,1,a\n2,bad,b\n3,2\n4,3,c\n5,4,d"');
+  assert.deepEqual(JSON.parse(JSON.stringify(data.rejectionExamples)), [
+    { record: 2, reason: 'Supply a numeric measurement within range.' },
+    { record: 3, reason: 'Supply a numeric time within range or leave it blank.' },
+    { record: 4, reason: 'Match the CSV header column count.' },
+    { record: 6, reason: 'Check CSV quoting.' },
+  ]);
+  assert.equal(data.rejected, 4);
+  assert.deepEqual(Array.from(data.readings, r => r.index), [0, 1]);
+  assert.equal(importCsv('value\n1').rejectionExamples.length, 0);
+});
+
+test('JSONL rejection examples are bounded independently of the full count', () => {
+  const source = ['{"value":1}', '', '  ', '{"value":1,"value":2}', '{"reading":3,"value":4}',
+    'private', '[]', '{"time":1}', '{"value":9,"time":"bad"}'].join('\n');
+  const data = parseInstrumentBytes(new TextEncoder().encode(source).buffer, 'input.jsonl');
+  assert.equal(data.rejected, 6);
+  assert.deepEqual(JSON.parse(JSON.stringify(data.rejectionExamples)), [
+    { record: 2, reason: 'Remove duplicate JSONL reading fields.' },
+    { record: 3, reason: 'Use one finite number or text value per field. Check for overlapping columns.' },
+    { record: 4, reason: 'Check JSON syntax.' },
+    { record: 5, reason: 'Use a JSON object for each reading.' },
+    { record: 6, reason: 'Supply a numeric measurement within range.' },
+  ]);
+});

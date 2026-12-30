@@ -1,6 +1,6 @@
 
 export type Reading = { time:number|null; value:number; channel:string; unit:string; index:number };
-export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
+export type InstrumentImport = { format:'CSV'|'JSONL'; readings:Reading[]; rejected:number; rejectionExamples: { record: number; reason: string }[]; channels:string[]; units:string[]; epistemic_state:'UNKNOWN' };
 const keys=['value','reading','intensity','signal','voltage','measurement'];
 const timeKeys=['time','elapsed_seconds','elapsed','timestamp_seconds','t'];
 const labelGroups = [['channel','sensor'],['unit','units']];
@@ -28,7 +28,7 @@ function* csvRecords(text: string): Generator<string[] | null> {
  for (let i = 0; i <= text.length; i++) {
   const c = text[i];
   if (i === text.length || (!quoted && (c === '\n' || c === '\r'))) {
-   if (fields.length || field || closed || quoted || invalid) {
+   if (fields.length || field.trim() || closed || quoted || invalid) {
     fields.push(field.trim());
     yield quoted || invalid ? null : fields;
    }
@@ -148,30 +148,38 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  const csv=/\.csv$/i.test(filename);
  const records = csv ? csvRecords(text) : null;
  const schema = records ? csvHeader(records.next().value ?? null) : [];
- const lines = records ?? text.split(/\r?\n/).filter(Boolean);
+ const lines = records ?? text.split(/\r?\n/).filter(line => line.trim());
  const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false, duplicateField=false;
+ // Use logical data records, since one quoted CSV record can span multiple lines.
+ const rejectionExamples: InstrumentImport['rejectionExamples'] = [];
+ function reject(reason: string) {
+  rejected++;
+  if (rejectionExamples.length < 5) rejectionExamples.push({ record: readings.length + rejected, reason });
+ }
  for (const line of lines) {
   if (readings.length + rejected >= 12000) throw new Error('Maximum 12,000 rows per import.');
-  if (line === null) { rejected++; continue; }
+  if (line === null) { reject('Check CSV quoting.'); continue; }
   try{
    const data:unknown=typeof line === 'string' ? JSON.parse(line) : csvRow(line, schema);
-   if(!data||typeof data!=='object'||Array.isArray(data)){rejected++;continue;}
+   if(!data||typeof data!=='object'||Array.isArray(data)){reject('Use a JSON object for each reading.'); continue;}
    const row=data as Record<string,unknown>;
-   if(typeof line==='string' && !prepareJsonFields(line, row)){duplicateField=true;rejected++;continue;}
-   if(!normalizeReading(row)){invalidFields=true;rejected++;continue;}
+   if(typeof line==='string' && !prepareJsonFields(line, row)){duplicateField=true;reject('Remove duplicate JSONL reading fields.'); continue;}
+   if(!normalizeReading(row)){invalidFields=true;reject('Use one finite number or text value per field. Check for overlapping columns.'); continue;}
    const value=numeric(row,keys);
-   if(value===null){rejected++;continue;}
+   if(value===null){reject('Supply a numeric measurement within range.'); continue;}
    // Only absent times may fall back to the accepted reading index.
    const parsedTime=numeric(row,timeKeys);
-   if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;rejected++;continue;}
+   if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;reject('Supply a numeric time within range or leave it blank.'); continue;}
    readings.push({time:parsedTime,value,index:readings.length,channel:String(row.channel??'default'),unit:String(row.unit??'unspecified')});
-  }catch{rejected++;}
+  } catch {
+   reject(csv ? 'Match the CSV header column count.' : 'Check JSON syntax.');
+  }
  }
  if(!readings.length && duplicateField)throw new Error('Duplicate JSONL reading fields. Use each measurement, time, channel or unit field only once per row.');
  if(!readings.length && invalidTime)throw new Error('No valid readings. Use finite numeric times or leave time blank for sample order.');
  if(!readings.length && invalidFields)throw new Error('No valid readings. Use one measurement, time, channel and unit per row. Supply each as text or a finite number.');
  if(!readings.length)throw new Error('No valid numeric readings. Include a value or intensity field.');
- return {format:csv?'CSV':'JSONL',readings,rejected,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
+ return {format:csv?'CSV':'JSONL',readings,rejected,rejectionExamples,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
 }
 // Keep source order within each series. Unit labels are case-sensitive.
 export function instrumentSeries(rows: Reading[]) {
