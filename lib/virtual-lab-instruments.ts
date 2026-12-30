@@ -8,7 +8,16 @@ const labelKeys = labelGroups.flat();
 const columnGroups=[keys,timeKeys,...labelGroups];
 const instrumentColumns=new Set(columnGroups.flat());
 function numeric(row:Record<string,unknown>, names:string[]):number|null {
- for(const key of names){const v=row[key];if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}
+ for (const key of names) {
+  const field = row[key];
+  if (typeof field === 'number' && Number.isFinite(field)) return field;
+  if (typeof field !== 'string' || !field.trim()) continue;
+  const value = Number(field);
+  if (!Number.isFinite(value)) continue;
+  // Reject underflow without rejecting signed zero or digits in its exponent.
+  if (value === 0 && /[1-9]/.test(field.split(/[eE]/, 1)[0])) return null;
+  return value;
+ }
  return null;
 }
 // A physical line inside a quoted field is data, even if it resembles a reading.
@@ -64,7 +73,9 @@ function prepareJsonFields(line: string, row: Record<string, unknown>) {
  // so any surplus still needs the full check.
  let remaining = Object.keys(row).length;
  for (let i = line.indexOf(':'); i !== -1 && remaining >= 0; i = line.indexOf(':', i + 1)) remaining--;
- if (remaining === 0 && !labelKeys.some(key => typeof row[key] === 'number')) return true;
+ // JSON.parse can turn a nonzero decimal into zero before numeric validation.
+ if (remaining === 0 && !labelKeys.some(key => typeof row[key] === 'number')
+     && !keys.some(key => row[key] === 0) && !timeKeys.some(key => row[key] === 0)) return true;
 
  const seen = new Set<string>();
  let depth = 0;
@@ -88,8 +99,8 @@ function prepareJsonFields(line: string, row: Record<string, unknown>) {
    if (seen.has(name)) return false;
    seen.add(name);
    // Like CSV, labels are text. Parsed numbers can round together or overflow.
-   // Preserve the validated source token for labels only, never measurements.
-   if (labelKeys.includes(name) && typeof row[name] === 'number') {
+   // Also pass apparent zeros through the same source check as CSV.
+   if (typeof row[name] === 'number' && (labelKeys.includes(name) || row[name] === 0)) {
     let from = next + 1;
     while (from < line.length && /\s/.test(line[from])) from++;
     let end = from;
