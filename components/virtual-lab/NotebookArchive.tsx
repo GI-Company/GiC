@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, Download, RefreshCw, Trash2 } from 'lucide-react';
 import { AUTH_STORAGE_KEY } from '@/lib/browser-session';
-import { formatInstrumentNumber, instrumentSeries, instrumentStatistics, matchedInstrumentSeries, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { formatInstrumentNumber, instrumentSeries, instrumentStatistics, matchedInstrumentSeries, recordedTimeRange, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 import {
   availableSlot, capacity, snapshotEntryLimit, differences, encodeSnapshot, matchesImport, snapshotStore,
   type NotebookEntry, type Snapshot, type SnapshotMeta,
@@ -90,9 +90,19 @@ function readingCounts(dataset: Snapshot['dataset']) {
   return dataset ? `${dataset.readings.length} accepted · ${dataset.rejected} rejected` : 'No readings attached';
 }
 
-function sampleMean(rows: Reading[]) {
+function timeSummary(rows: Reading[]) {
+  const range = recordedTimeRange(rows);
+  if (!range) return 'No time recorded';
+  const {min, max, timed} = range;
+  const bounds = min === max ? formatInstrumentNumber(min)
+    : `${formatInstrumentNumber(min)} to ${formatInstrumentNumber(max)}`;
+  const coverage = timed === rows.length ? '' : ` (${timed} of ${rows.length} timed)`;
+  return `Recorded time: ${bounds}${coverage}`;
+}
+
+function sampleSummary(rows: Reading[]) {
   const {count, mean} = instrumentStatistics(rows);
-  return `${count} ${count === 1 ? 'sample' : 'samples'} · Mean ${formatInstrumentNumber(mean)}`;
+  return `${count} ${count === 1 ? 'sample' : 'samples'} · Mean ${formatInstrumentNumber(mean)} · ${timeSummary(rows)}`;
 }
 
 function MatchedReadings({a,b}: {a:Reading[]; b:Reading[]}) {
@@ -106,10 +116,10 @@ function MatchedReadings({a,b}: {a:Reading[]; b:Reading[]}) {
         {pairs.map(({left:[row]},i)=><option key={i} value={i}>{seriesLabel(row)}</option>)}
       </select>
     </label>
-    <p className="mt-1 text-xs">Exact matches only. Each mean uses all accepted samples for this channel and unit.</p>
+    <p className="mt-1 text-xs">Exact matches only. Each mean uses all accepted samples for this channel and unit, including those without a time. Check time units and starting points before comparing. Samples are not time-aligned.</p>
     <div aria-live="polite" aria-atomic="true" className="mt-2 break-words">
-      <p>A: {sampleMean(left)}</p>
-      <p>B: {sampleMean(right)}</p>
+      <p>A: {sampleSummary(left)}</p>
+      <p>B: {sampleSummary(right)}</p>
     </div>
   </div>;
 }

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseInstrumentBytes, instrumentSeries, matchedInstrumentSeries } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
+const { parseInstrumentBytes, instrumentSeries, matchedInstrumentSeries, recordedTimeRange } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
 
 for (const [filename, source] of [
   ['units.csv', 'value,unit\n1,µC\n99,°C'],
@@ -220,4 +220,11 @@ test('comparison uses exact channel and unit pairs, preserving baseline and samp
   assert.equal(matches[0].right[0].value, 6);
   assert.equal(matches[1].right[0].value, 4);
   assert.equal(matchedInstrumentSeries(a.readings, [b.readings[1]]).length, 0);
+});
+
+test('recorded time bounds ignore absent times, sample indices and source order', () => {
+  const rows = [4, null, -1, 0, 4, 2].map((time, index) => ({time, index: 100 + index}));
+  assert.deepEqual({...recordedTimeRange(rows)}, {min: -1, max: 4, timed: 5});
+  assert.equal(recordedTimeRange([rows[1]]), null);
+  assert.deepEqual({...recordedTimeRange([rows[3]])}, {min: 0, max: 0, timed: 1});
 });

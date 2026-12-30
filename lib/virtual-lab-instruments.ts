@@ -271,6 +271,17 @@ export function instrumentStatistics(rows:Reading[]){
  return {count, min, max, mean, standard_deviation};
 }
 
+export function recordedTimeRange(rows: Reading[]) {
+ let min = Infinity, max = -Infinity, timed = 0;
+ for (const {time} of rows) {
+  if (time === null) continue;
+  min = Math.min(min, time);
+  max = Math.max(max, time);
+  timed++;
+ }
+ return timed ? {min, max, timed} : null;
+}
+
 // Decide from the entire selected series before reducing it for display.
 // A missing time must not turn a sample index into a timestamp.
 export function instrumentHorizontalAxis(rows: Reading[]) {

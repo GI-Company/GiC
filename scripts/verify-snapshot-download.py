@@ -62,11 +62,14 @@ def check(browser, compare=False, paired=False):
                 body = json.dumps(data)
                 return dict(body=body, sha256=hashlib.sha256(body.encode()).hexdigest())
 
-            rows[1].update(add_pairs(json.loads(rows[1]['body']), [20, 30]))
+            comparison = json.loads(rows[1]['body'])
+            comparison['dataset']['readings'][1]['time'] = 0
+            rows[1].update(add_pairs(comparison, [20, 30]))
             data['dataset']['readings'] = [
-                dict(index=i, channel=name, unit=unit, time=None, value=value)
-                for i, (name, unit, value) in enumerate([
-                    ('Y', 'V', 4), ('X', 'mV', 50), ('X', 'V', 8), ('Y', 'V', 6)
+                dict(index=i, channel=name, unit=unit, time=time, value=value)
+                for i, (name, unit, value, time) in enumerate([
+                    ('Y', 'V', 4, 12), ('X', 'mV', 50, 99), ('X', 'V', 6, None),
+                    ('Y', 'V', 6, -3), ('X', 'V', 10, 7)
                 ])
             ]
             rows[0].update(add_pairs(data, [10, 15]))
@@ -106,11 +109,11 @@ def check(browser, compare=False, paired=False):
             expect(match.locator('option')).to_have_text([
                 '"Y" · "V"', '"X" · "V"', '"X · Y" · "V"', '"X" · "Y · V"'
             ])
-            expect(coverage).to_contain_text('A: 2 samples · Mean 5')
-            expect(coverage).to_contain_text('B: 1 sample · Mean 1')
+            expect(coverage).to_contain_text('A: 2 samples · Mean 5 · Recorded time: -3 to 12')
+            expect(coverage).to_contain_text('B: 1 sample · Mean 1 · Recorded time: 0')
             match.press('ArrowDown')
-            expect(coverage).to_contain_text('A: 1 sample · Mean 8')
-            expect(coverage).to_contain_text('B: 1 sample · Mean 0')
+            expect(coverage).to_contain_text('A: 2 samples · Mean 8 · Recorded time: 7 (1 of 2 timed)')
+            expect(coverage).to_contain_text('B: 1 sample · Mean 0 · No time recorded')
             match.press('ArrowDown')
             expect(coverage).to_contain_text('B: 1 sample · Mean 20')
             match.press('End')
