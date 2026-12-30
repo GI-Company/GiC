@@ -1,5 +1,6 @@
 'use client';
 
+import { FREE_HOURLY_REQUESTS } from '@/lib/loosemouth-entitlements';
 import { createIntentSender } from '@/lib/intent-request';
 import { sendResearchMessage, type ResearchAgentChoice } from '@/lib/research-agent-client';
 import { rememberUpgradeDismissal, shouldShowUpgradeNotice } from '@/lib/intent-upgrade-notice';
@@ -192,7 +193,7 @@ export default function IntentClient({
   const [error, setError] = useState('');
   const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
   const [reportedLimit, setReportedLimit] = useState<number | null>(null);
-  const [billing,setBilling]=useState<BillingStatus>({authenticated:Boolean(accessToken),tier:'free',limit:accessToken?10:5,workbench:'none'});
+  const [billing,setBilling]=useState<BillingStatus>({authenticated:Boolean(accessToken),tier:'free',limit:accessToken ? FREE_HOURLY_REQUESTS : 5,workbench:'none'});
   const [billingReady, setBillingReady] = useState(!accessToken);
   const [privacyReady, setPrivacyReady] = useState(!accountUserId);
   const [billingBusy,setBillingBusy]=useState(false);

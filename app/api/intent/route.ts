@@ -1,3 +1,4 @@
+import { FREE_HOURLY_REQUESTS } from '@/lib/loosemouth-entitlements';
 import { consumeQuota, QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
@@ -168,7 +169,7 @@ export async function POST(request: NextRequest) {
   if (entitlement === null) return error('Subscription access could not be verified. Try again shortly.', 503);
   // A pending checkout has no paid privileges until its entitlement arrives.
   const tier = entitlement === 'no-row' ? 'free' : entitlement;
-  const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 10;
+  const quotaLimit = !authenticated ? 5 : tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : FREE_HOURLY_REQUESTS;
   const quotaWindow = authenticated ? 3600 : 2_592_000;
   const requestId = request.headers.get('idempotency-key');
   if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {

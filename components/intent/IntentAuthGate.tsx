@@ -1,5 +1,6 @@
 'use client';
 
+import { FREE_HOURLY_REQUESTS } from '@/lib/loosemouth-entitlements';
 import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
@@ -376,10 +377,10 @@ export default function IntentAuthGate() {
           <p className="text-sm font-semibold uppercase tracking-[0.14em] text-blue-700">LooseMouth · Research access</p>
           <h1 className="mt-4 max-w-2xl text-4xl font-semibold tracking-tight text-slate-950 sm:text-5xl">{plan ? `Continue to ${plan === 'paid' ? 'Paid' : 'Enhanced'}` : returnToLab ? `Continue to ${returnToLab.label}` : mode === 'signup' ? 'Create your free account.' : 'Sign in to LooseMouth.'}</h1>
           <p className="mt-5 max-w-xl text-base leading-7 text-slate-600">
-            {plan ? 'Create an account or sign in to keep your selected plan. You will return to pricing to review the trial and continue to Stripe checkout.' : returnToLab ? 'Sign in or create a GIC account to return to VirtualLab. Signing in does not start a trial or subscription.' : 'A free account gives you 20 requests per hour and saves your conversations. No payment card is required for Free access.'}
+            {plan ? 'Create an account or sign in to keep your selected plan. You will return to pricing to review the trial and continue to Stripe checkout.' : returnToLab ? 'Sign in or create a GIC account to return to VirtualLab. Signing in does not start a trial or subscription.' : `A free account gives you ${FREE_HOURLY_REQUESTS} requests per hour and saves your conversations. No payment card is required for Free access.`}
           </p>
           <div className="mt-8 border-l border-blue-200 pl-5 text-sm leading-7 text-slate-500">
-            <p>Guest access includes 5 messages to try the workspace. A free account includes 20 requests per hour.</p>
+            <p>Guest access includes 5 messages to try the workspace. A free account includes {FREE_HOURLY_REQUESTS} requests per hour.</p>
             <p>Your password is handled by Supabase Auth. Hosted inference is currently provided through Groq while Global Intent Company develops private AI models and infrastructure.</p>
           </div>
         </section>

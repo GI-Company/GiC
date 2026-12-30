@@ -1,5 +1,6 @@
 'use client';
 
+import { FREE_HOURLY_REQUESTS } from '@/lib/loosemouth-entitlements';
 import { ArrowRight, Check, Heart } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -12,7 +13,7 @@ const tiers = [
   {
     name: 'Free', plan: null, price: '$0', cadence: '',
     description: 'Try chat and web-assisted research, then keep your conversations with a free account.',
-    features: ['5 guest messages to try it', '20 requests per hour with a free account', 'Saved conversations after signing in'],
+    features: ['5 guest messages to try it', `${FREE_HOURLY_REQUESTS} requests per hour with a free account`, 'Saved conversations after signing in'],
     action: 'Create free account',
   },
   {
