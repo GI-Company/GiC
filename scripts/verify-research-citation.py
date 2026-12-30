@@ -15,6 +15,7 @@ def check_citation(browser):
         Object.defineProperty(navigator, 'clipboard', { value: {
             writeText: async text => {
                 if (!window.allowCopy) throw new Error('Clipboard denied');
+                await new Promise(resolve => { window.finishCopy = resolve; });
                 window.copiedCitation = text;
             }
         }});
@@ -37,9 +38,15 @@ def check_citation(browser):
 
     page.evaluate('window.allowCopy = true')
     button.press('Enter')
+    expect(button).to_be_disabled()
+    expect(dossier.get_by_role('status').filter(has_text='Waiting for clipboard access')).to_be_visible()
+    expect(citation).to_have_value(text)
+    page.evaluate('window.finishCopy()')
     expect(dossier.get_by_role('status').filter(has_text='Citation copied.')).to_be_visible()
     expect(citation).to_have_count(0)
     assert page.evaluate('window.copiedCitation') == text
+    expect(button).to_be_enabled()
+    expect(dossier.get_by_role('status')).to_have_text('')
     assert not errors, errors
     context.close()
 
