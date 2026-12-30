@@ -1,4 +1,5 @@
 import { GROQ_CHAT_URL, reasoningForGroq } from '@/lib/groq-provider';
+export class IncompleteDraftError extends Error {}
 export type WorkbenchActivity = {tool:string;status:'completed'|'rejected';summary:string};
 type ArtifactAgentOptions = {key:string;model:string;kind:'report'|'applet';prompt:string;context:string;current:unknown;normalize:(kind:'report'|'applet',value:Record<string,unknown>)=>Record<string,unknown>};
 const emptySchema={type:'object',properties:{},additionalProperties:false};
@@ -22,7 +23,7 @@ export async function runArtifactAgent({key,model,kind,prompt,context,current,no
     if(!response.ok) throw new Error('The workbench agent is temporarily unavailable. Your existing draft is unchanged.');
     const data=await response.json() as {choices?:{message?:{content?:string;tool_calls?:{id:string;type:string;function:{name:string;arguments:string}}[]}}[]};
     const message=data.choices?.[0]?.message,requested=message?.tool_calls||[];
-    if(!requested.length || requested.length>4 || calls+requested.length>10) throw new Error('The workbench agent did not complete a checked draft. Try a narrower brief.');
+    if(!requested.length || requested.length>4 || calls+requested.length>10) throw new IncompleteDraftError('The workbench agent did not complete a checked draft. Try a narrower brief.');
     messages.push({role:'assistant',content:message?.content||null,tool_calls:requested});
     for(const call of requested) {
       calls++;let output:unknown,summary='',status:WorkbenchActivity['status']='completed';
@@ -45,5 +46,5 @@ export async function runArtifactAgent({key,model,kind,prompt,context,current,no
     }
     if(draft&&checked)return {artifact:draft,activity};
   }
-  throw new Error('Agent step limit reached without a checked draft. Your existing draft is unchanged.');
+  throw new IncompleteDraftError('Agent step limit reached without a checked draft. Your existing draft is unchanged.');
 }
