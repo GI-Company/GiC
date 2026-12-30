@@ -182,7 +182,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  return {format:csv?'CSV':'JSONL',readings,rejected,rejectionExamples,channels:Array.from(new Set(readings.map(r=>r.channel))),units:Array.from(new Set(readings.map(r=>r.unit))),epistemic_state:'UNKNOWN'};
 }
 // Keep source order within each series. Unit labels are case-sensitive.
-export function instrumentSeries(rows: Reading[]) {
+function groupReadings(rows: Reading[]) {
  const groups = new Map<string, Reading[]>();
  for (const row of rows) {
   const key = JSON.stringify([row.channel, row.unit]);
@@ -190,7 +190,21 @@ export function instrumentSeries(rows: Reading[]) {
   if (group) group.push(row);
   else groups.set(key, [row]);
  }
- return Array.from(groups.values());
+ return groups;
+}
+
+export function instrumentSeries(rows: Reading[]) {
+ return Array.from(groupReadings(rows).values());
+}
+
+export function matchedInstrumentSeries(baseline: Reading[], comparison: Reading[]) {
+ const other = groupReadings(comparison);
+ const matches: {left: Reading[]; right: Reading[]}[] = [];
+ for (const [key, left] of groupReadings(baseline)) {
+  const right = other.get(key);
+  if (right) matches.push({left, right});
+ }
+ return matches;
 }
 
 // Neumaier summation retains small contributions when opposite readings cancel.

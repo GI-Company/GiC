@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, Download, RefreshCw, Trash2 } from 'lucide-react';
 import { AUTH_STORAGE_KEY } from '@/lib/browser-session';
-import { formatInstrumentNumber, instrumentSeries, instrumentStatistics, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { formatInstrumentNumber, instrumentSeries, instrumentStatistics, matchedInstrumentSeries, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 import {
   availableSlot, capacity, snapshotEntryLimit, differences, encodeSnapshot, matchesImport, snapshotStore,
   type NotebookEntry, type Snapshot, type SnapshotMeta,
@@ -14,6 +14,10 @@ const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-l
 const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50';
 const date = (s:string) => new Date(s).toLocaleString();
 
+function seriesLabel({channel, unit}: Reading) {
+  return `${JSON.stringify(channel)} · ${JSON.stringify(unit)}`;
+}
+
 function ReadingSummary({ snapshot }: { snapshot:Snapshot }) {
   const [index,setIndex] = useState(0);
   const series = useMemo(() => instrumentSeries(snapshot.dataset?.readings ?? []), [snapshot]);
@@ -22,7 +26,7 @@ function ReadingSummary({ snapshot }: { snapshot:Snapshot }) {
   return <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs">
     <label className="font-semibold">Saved readings · UNKNOWN provenance
       <select value={index} onChange={e=>setIndex(Number(e.target.value))} className={field}>
-        {series.map(([r],i)=><option key={i} value={i}>{r.channel} · {r.unit}</option>)}
+        {series.map(([r],i)=><option key={i} value={i}>{seriesLabel(r)}</option>)}
       </select>
     </label>
     <p className="mt-2 break-words">{stats.count} samples · Mean {formatInstrumentNumber(stats.mean)} · Range {formatInstrumentNumber(stats.min)} to {formatInstrumentNumber(stats.max)}</p>
@@ -86,6 +90,30 @@ function readingCounts(dataset: Snapshot['dataset']) {
   return dataset ? `${dataset.readings.length} accepted · ${dataset.rejected} rejected` : 'No readings attached';
 }
 
+function sampleMean(rows: Reading[]) {
+  const {count, mean} = instrumentStatistics(rows);
+  return `${count} ${count === 1 ? 'sample' : 'samples'} · Mean ${formatInstrumentNumber(mean)}`;
+}
+
+function MatchedReadings({a,b}: {a:Reading[]; b:Reading[]}) {
+  const pairs = useMemo(() => matchedInstrumentSeries(a,b), [a,b]);
+  const [index,setIndex] = useState(0);
+  if (!pairs.length) return <p className="mt-2">No channel and unit match exactly across both snapshots.</p>;
+  const {left,right} = pairs[index];
+  return <div className="mt-3">
+    <label className="block font-semibold">Compare channel and unit
+      <select className={field} value={index} onChange={e=>setIndex(Number(e.target.value))}>
+        {pairs.map(({left:[row]},i)=><option key={i} value={i}>{seriesLabel(row)}</option>)}
+      </select>
+    </label>
+    <p className="mt-1 text-xs">Exact matches only. Each mean uses all accepted samples for this channel and unit.</p>
+    <div aria-live="polite" aria-atomic="true" className="mt-2 break-words">
+      <p>A: {sampleMean(left)}</p>
+      <p>B: {sampleMean(right)}</p>
+    </div>
+  </div>;
+}
+
 function Comparison({a,b}:{a:View;b:View}) {
   const first = a.snapshot.dataset, second = b.snapshot.dataset;
   return <>
@@ -98,6 +126,8 @@ function Comparison({a,b}:{a:View;b:View}) {
         {((first?.rejected ?? 0) > 0 || (second?.rejected ?? 0) > 0) &&
           <strong className="text-amber-900"> Statistics exclude rejected rows.</strong>}
       </p>
+      {first && second && <MatchedReadings key={a.snapshot.id + ':' + b.snapshot.id}
+        a={first.readings} b={second.readings}/>}
     </section>
   </>;
 }
