@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ResearchNode, RESEARCH_NODES } from '@/lib/research-data';
 import SourceArtifactCard from '@/components/research/SourceArtifactCard';
 import CortexMSProbeSimulator from '@/components/simulators/CortexMSProbeSimulator';
@@ -73,7 +73,25 @@ export default function ResearchDossier({
     onTabChange?.(tab);
   };
 
-  const [copiedCitation, setCopiedCitation] = useState(false);
+  const citation = `${node.name} (${node.codename}). ${node.classification}. Operator: ${node.operator}. Global Intent Company Technical Record.`;
+  const [copyResult, setCopyResult] = useState<{ citation: string; copied: boolean } | null>(null);
+  const [copying, setCopying] = useState(false);
+  const clipboardBusy = useRef(false);
+  const currentCopy = copyResult?.citation === citation ? copyResult : null;
+  const copiedCitation = !copying && currentCopy?.copied === true;
+  const showManualCitation = copying || currentCopy?.copied === false;
+
+  useEffect(() => {
+    if (!copyResult) return;
+    if (copyResult.citation !== citation) {
+      setCopyResult(null);
+      return;
+    }
+    if (copyResult.copied) {
+      const timer = setTimeout(() => setCopyResult(null), 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [citation, copyResult]);
 
   const statusStyles: Record<string, string> = {
     active_research: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/80',
@@ -86,11 +104,21 @@ export default function ResearchDossier({
     pending_verification: 'bg-amber-950/80 text-amber-300 border-amber-600/80',
   };
 
-  const copyCitation = () => {
-    const citation = `${node.name} (${node.codename}). ${node.classification}. Operator: ${node.operator}. Global Intent Company Technical Record.`;
-    navigator.clipboard.writeText(citation);
-    setCopiedCitation(true);
-    setTimeout(() => setCopiedCitation(false), 2000);
+  const copyCitation = async () => {
+    if (clipboardBusy.current) return;
+    clipboardBusy.current = true;
+    setCopying(true);
+    setCopyResult(null);
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(citation);
+      copied = true;
+    } catch {
+      // The browser may omit clipboard access or reject the write.
+    }
+    clipboardBusy.current = false;
+    setCopyResult({ citation, copied });
+    setCopying(false);
   };
 
   const parentNodes = RESEARCH_NODES.filter(n => node.lineage.parents.includes(n.id));
@@ -141,6 +169,8 @@ export default function ResearchDossier({
           <button
             type="button"
             onClick={copyCitation}
+            aria-disabled={copying}
+            aria-label="Copy Record Citation"
             className="p-2 rounded-lg bg-[#141a25] hover:bg-[#1c2433] text-slate-300 border border-[#222b3b] transition-colors flex items-center gap-1.5 text-xs"
             title="Copy Record Citation"
           >
@@ -157,6 +187,23 @@ export default function ResearchDossier({
           </button>
         </div>
       </div>
+
+      <p role="status" className={copying || currentCopy ? 'px-5 pt-3 text-xs text-slate-300' : 'sr-only'}>
+        {copying ? 'Waiting for clipboard access. You can select and copy the citation below.' :
+          currentCopy && (copiedCitation ? 'Citation copied.' : 'Clipboard unavailable. Select and copy the citation below.')}
+      </p>
+      {showManualCitation && (
+        <div className="px-5 py-3">
+          <textarea
+            aria-label="Record citation"
+            readOnly
+            rows={3}
+            value={citation}
+            onFocus={(event) => event.currentTarget.select()}
+            className="w-full rounded-lg border border-slate-600 bg-[#141a25] p-2 text-xs text-slate-100"
+          />
+        </div>
+      )}
 
       {/* Dossier Kind-Specific Objective / Purpose Banner */}
       {node.researchQuestion && (
