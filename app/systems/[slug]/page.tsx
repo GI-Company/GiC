@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import ProjectDossierPage from '@/components/enterprise/ProjectDossierPage';
 import { RESEARCH_NODES } from '@/lib/research-data';
-import { NODE_ID_TO_SLUG, SLUG_TO_NODE_ID } from '@/lib/spatial-router';
+import { getCanonicalUrl, NODE_ID_TO_SLUG, SLUG_TO_NODE_ID } from '@/lib/spatial-router';
 
 const domain = 'systems_research' as const;
 
@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return {
     title: node.name,
     description: node.summary,
-    alternates: { canonical: `/systems/${slug}` },
+    alternates: { canonical: getCanonicalUrl({ domainId: domain, nodeId: node.id, sectionId: null }) },
   };
 }
 

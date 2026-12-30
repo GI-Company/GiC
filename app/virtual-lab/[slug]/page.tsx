@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import ProjectDossierPage from '@/components/enterprise/ProjectDossierPage';
 import { RESEARCH_NODES } from '@/lib/research-data';
-import { NODE_ID_TO_SLUG, SLUG_TO_NODE_ID } from '@/lib/spatial-router';
+import { getCanonicalUrl, NODE_ID_TO_SLUG, SLUG_TO_NODE_ID } from '@/lib/spatial-router';
 
 const domain = 'virtual_lab' as const;
 
@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return labMetadata({
     title: node.name,
     description: node.summary,
-    alternates: { canonical: `/virtual-lab/${slug}` },
+    alternates: { canonical: getCanonicalUrl({ domainId: domain, nodeId: node.id, sectionId: null }) },
   });
 }
 
