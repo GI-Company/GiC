@@ -36,6 +36,7 @@ import { setWorkspaceAnalytics } from '@/lib/workspace-privacy';
 import BrandLoader from '@/components/BrandLoader';
 import IntentPwaControls from '@/components/intent/IntentPwaControls';
 import LooseMouthModelPicker from '@/components/intent/LooseMouthModelPicker';
+import type { LooseMouthModel } from '@/lib/intent-models';
 import LooseMouthWorkbench from '@/components/intent/LooseMouthWorkbench';
 import WorkbenchDock, { type WorkbenchTab } from '@/components/intent/WorkbenchDock';
 import { enrichSourcesWithPyScript } from '@/lib/pyscript-search';
@@ -204,6 +205,7 @@ export default function IntentClient({
   const [historyError, setHistoryError] = useState('');
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pendingModel, setPendingModel] = useState<LooseMouthModel>('standard');
   const mobileMenuCloseRef = useRef<HTMLButtonElement>(null);
   const desktopTitleRef = useRef<HTMLHeadingElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1210,7 +1212,7 @@ export default function IntentClient({
             </div>
 
             <div className="mt-3 border-t border-slate-200 pt-3">
-              <LooseMouthModelPicker selected="standard" />
+              <LooseMouthModelPicker selected="standard" pendingModel={pendingModel} onPendingModelChange={setPendingModel} />
             </div>
           </header>
 
@@ -1459,7 +1461,7 @@ export default function IntentClient({
               <span className={`h-2 w-2 shrink-0 rounded-full ${availableModes.includes(model) ? 'bg-emerald-500' : 'bg-slate-300'}`} aria-label="Model availability" />
             </div>
             <div className="mt-2 flex items-center justify-end border-t border-slate-100 pt-2">
-              <LooseMouthModelPicker selected="standard" compact />
+              <LooseMouthModelPicker selected="standard" pendingModel={pendingModel} onPendingModelChange={setPendingModel} compact />
             </div>
           </header>
 
