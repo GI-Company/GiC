@@ -90,7 +90,7 @@ function Comparison({a,b}:{a:View;b:View}) {
   const first = a.snapshot.dataset, second = b.snapshot.dataset;
   return <>
     <EntryComparison a={a} b={b}/>
-    {(first || second) && <section aria-label="Attached readings" className="rounded-xl bg-slate-50 p-3 text-sm">
+    <section aria-label="Attached readings" className="rounded-xl bg-slate-50 p-3 text-sm">
       <h5 className="font-semibold">Attached readings · All channels</h5>
       <p>A: {readingCounts(first)}</p>
       <p>B: {readingCounts(second)}</p>
@@ -98,7 +98,7 @@ function Comparison({a,b}:{a:View;b:View}) {
         {((first?.rejected ?? 0) > 0 || (second?.rejected ?? 0) > 0) &&
           <strong className="text-amber-900"> Statistics exclude rejected rows.</strong>}
       </p>
-    </section>}
+    </section>
   </>;
 }
 
