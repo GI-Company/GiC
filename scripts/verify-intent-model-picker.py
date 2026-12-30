@@ -1,4 +1,4 @@
-"""Exercise keyboard model switching without submitting prompts."""
+"""Run python scripts/verify-intent-model-picker.py against Next on port 3971."""
 import os
 
 from playwright.sync_api import expect, sync_playwright
@@ -26,6 +26,12 @@ def check_picker(browser):
     expect(picker).to_have_value('sft1000')
     expect(page).to_have_url(ORIGIN + '/intent')
     expect(draft).to_have_value('Unsent draft')
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    expect(picker).to_have_value('sft1000')
+    expect(open_model).to_be_enabled()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    expect(picker).to_have_value('sft1000')
+    picker.focus()
     page.keyboard.press('Tab')
     expect(open_model).to_be_focused()
     page.keyboard.press('Enter')

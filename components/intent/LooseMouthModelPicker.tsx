@@ -12,12 +12,18 @@ import { modelDestination, type LooseMouthModel } from '@/lib/intent-models';
 export default function LooseMouthModelPicker({
   selected,
   compact = false,
+  pendingModel,
+  onPendingModelChange,
 }: {
   selected: LooseMouthModel;
   compact?: boolean;
+  pendingModel?: LooseMouthModel;
+  onPendingModelChange?: (model: LooseMouthModel) => void;
 }) {
   const id = useId();
-  const [choice, setChoice] = useState(selected);
+  const [localChoice, setLocalChoice] = useState(selected);
+  const choice = pendingModel ?? localChoice;
+  const setChoice = onPendingModelChange ?? setLocalChoice;
 
   return (
     <div className={compact
