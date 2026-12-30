@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
-import { parseLoosemouthEntitlementRows } from '@/lib/loosemouth-entitlements';
+import { FREE_HOURLY_REQUESTS, parseLoosemouthEntitlementRows } from '@/lib/loosemouth-entitlements';
 
 export const runtime = 'nodejs';
 
@@ -59,7 +59,7 @@ export async function GET(req: NextRequest) {
       trial_end: row?.trial_end ?? null,
       current_period_end: row?.current_period_end ?? null,
       cancel_at_period_end: row?.cancel_at_period_end === true,
-      limit: tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : 20,
+      limit: tier === 'enhanced' ? 300 : tier === 'paid' ? 100 : FREE_HOURLY_REQUESTS,
       workbench: tier === 'enhanced' ? 'full' : tier === 'paid' ? 'reports' : 'none',
     }, { headers });
   } catch (error) {

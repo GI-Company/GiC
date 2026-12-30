@@ -707,8 +707,8 @@ test('billing status distinguishes guest, rejected session, and verified entitle
     async () => new Response(null, { status: 401 })).GET(request);
   assert.equal(denied.status, 401);
   for (const [row, tier, limit, workbench] of [
-    [null, 'free', 20, 'none'],
-    [{ tier: 'paid', subscription_status: 'canceled' }, 'free', 20, 'none'],
+    [null, 'free', 10, 'none'],
+    [{ tier: 'paid', subscription_status: 'canceled' }, 'free', 10, 'none'],
     [{ tier: 'paid', subscription_status: 'active' }, 'paid', 100, 'reports'],
     [{ tier: 'enhanced', subscription_status: 'trialing' }, 'enhanced', 300, 'full'],
   ]) {

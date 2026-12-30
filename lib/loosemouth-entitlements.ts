@@ -1,3 +1,5 @@
+export const FREE_HOURLY_REQUESTS = 10;
+
 const subscriptionStatuses = new Set([
   'active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused',
 ]);
