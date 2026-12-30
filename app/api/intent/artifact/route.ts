@@ -1,7 +1,7 @@
 import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { NextRequest, NextResponse } from 'next/server';
 import { user, entitlement, consumeWorkbenchQuota, WORKBENCH_LIMIT } from '@/lib/workbench-access';
-import { runArtifactAgent } from '@/lib/artifact-agent';
+import { ArtifactProviderError, IncompleteDraftError, runArtifactAgent } from '@/lib/artifact-agent';
 import { groqModelForMode, getGroqKey } from '@/lib/groq-provider';
 
 export const runtime = 'nodejs';
@@ -79,6 +79,17 @@ function normalizeArtifact(kind: 'report' | 'applet', artifact: Record<string, u
   };
 }
 
+function generationFailure(cause: unknown) {
+  if (cause instanceof ArtifactProviderError) return { category: 'provider_http', status: cause.status };
+  if (cause instanceof IncompleteDraftError) return { category: 'incomplete_draft' };
+  // Fetch and JSON errors can originate in another realm. Only log fixed categories.
+  const name = cause && typeof cause === 'object' && 'name' in cause ? cause.name : null;
+  if (name === 'SyntaxError') return { category: 'invalid_response' };
+  if (name === 'TimeoutError') return { category: 'timeout' };
+  if (name === 'TypeError') return { category: 'type_error' };
+  return { category: 'unexpected' };
+}
+
 export async function POST(req: NextRequest) {
   if (req.headers.get('origin') && req.headers.get('origin') !== req.nextUrl.origin) {
     return NextResponse.json({ error: 'Cross-origin request rejected.' }, { status: 403 });
@@ -125,26 +136,33 @@ export async function POST(req: NextRequest) {
   if (!quota) {
     return NextResponse.json({ error: QUOTA_UNAVAILABLE }, { status: 503 });
   }
+  const headers = new Headers({
+    'Cache-Control': 'no-store',
+    'X-RateLimit-Limit': String(WORKBENCH_LIMIT),
+    'X-RateLimit-Remaining': String(quota.remaining),
+  });
+  if (quota.resetAt) headers.set('X-RateLimit-Reset', quota.resetAt);
   if (!quota.allowed) {
-    const response = NextResponse.json(
+    return NextResponse.json(
       { error: 'Workbench generation limit reached. Please try again after the current hourly window resets.' },
-      { status: 429 },
+      { status: 429, headers },
     );
-    response.headers.set('X-RateLimit-Limit', String(WORKBENCH_LIMIT));
-    response.headers.set('X-RateLimit-Remaining', '0');
-    if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
-    return response;
   }
 
   try {
     const model = groqModelForMode(kind === 'applet' ? 'enhanced' : 'medium');
     const result = await runArtifactAgent({ key, model, kind, prompt, context: conversationContext(body.conversation_context), current: body.current, normalize: normalizeArtifact });
-    const response = NextResponse.json({ kind, ...result, model, provider: 'groq' });
-    response.headers.set('X-RateLimit-Limit', String(WORKBENCH_LIMIT));
-    response.headers.set('X-RateLimit-Remaining', String(quota.remaining));
-    if (quota.resetAt) response.headers.set('X-RateLimit-Reset', quota.resetAt);
-    return response;
+    return NextResponse.json({ kind, ...result, model, provider: 'groq' }, { headers });
   } catch (cause) {
-    return NextResponse.json({ error: cause instanceof Error ? cause.message : 'Workbench agent unavailable.' }, { status: 502 });
+    // A confirmed claim survives a provider failure. Never forward raw upstream errors.
+    console.warn('workbench_generation_failed', generationFailure(cause));
+    const reason = cause instanceof IncompleteDraftError
+      ? 'Draft checks did not finish. A narrower brief may help.'
+      : 'Generation is temporarily unavailable.';
+    const balance = quota.remaining === 0
+      ? 'Wait for the hourly limit to reset.'
+      : `${quota.remaining} of ${WORKBENCH_LIMIT} remaining. Resubmitting can use another generation.`;
+    const error = `${reason} Your draft is unchanged. This request counted toward your Workbench limit. ${balance}`;
+    return NextResponse.json({ error }, { status: 502, headers });
   }
 }

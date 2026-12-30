@@ -44,6 +44,7 @@ function harness({tier = 'free', replies = [], quotaAllowed = true, quotaReply, 
       calls.push(JSON.parse(init.body));
       assert.ok(replies.length, 'unexpected inference call');
       const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
       return reply instanceof Response ? reply : response(reply);
     }
     assert.equal(url.hostname, 'supabase.example');
@@ -136,6 +137,8 @@ test('workbench remains gated and only prepares a checked artifact for paid acce
   assert.equal(blocked.status,403);
   const built=await paid.post({kind:'report',prompt:'Draft a report.'},{...options,artifact:true});
   assert.equal(built.status,200);
+  assert.equal(built.headers.get('x-ratelimit-remaining'), '1');
+  assert.equal(built.headers.get('cache-control'), 'no-store');
   const data=await built.json();
   assert.equal(data.provider,'groq');
   assert.equal(data.artifact.markdown,'A checked draft.');
@@ -629,4 +632,52 @@ test('web search failure on the last turn reports zero without suggesting anothe
   const {error} = await result.json();
   assert.match(error, /web search.*last available turn/i);
   assert.doesNotMatch(error, /try again|edit|resend|private detail/i);
+});
+
+test('failed Workbench generations retain the confirmed balance without exposing provider errors', async t => {
+  const log = t.mock.method(console, 'warn', () => {});
+  for (const [kind, tier, remaining, reply, category] of [
+    ['report', 'paid', 3, new Response('private provider response', {status:503}), 'provider_http'],
+    ['applet', 'enhanced', 0, new Response('private provider response', {status:200}), 'invalid_response'],
+    ['report', 'paid', 1, {content:'unchecked draft'}, 'incomplete_draft'],
+    ['report', 'paid', 2, new DOMException('private detail', 'TimeoutError'), 'timeout'],
+  ]) {
+    let claims = 0;
+    const reset = '2030-01-01T00:00:00Z';
+    const {post, calls} = harness({tier, replies:[reply], quotaReply:() => {
+      claims++;
+      return Response.json([{allowed:true, remaining, reset_at:reset}]);
+    }});
+    const result = await post({kind, prompt:'Draft a brief'}, {authenticated:true, artifact:true});
+    assert.equal(result.status, 502);
+    assert.equal(claims, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(result.headers.get('x-ratelimit-limit'), '8');
+    assert.equal(result.headers.get('x-ratelimit-remaining'), String(remaining));
+    assert.equal(result.headers.get('x-ratelimit-reset'), reset);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    const {error} = await result.json();
+    assert.doesNotMatch(error, /private|JSON|unchecked draft/i);
+    assert.match(error, /counted.*Workbench/i);
+    assert.match(error, /draft is unchanged/i);
+    const [event, details] = log.mock.calls.at(-1).arguments;
+    assert.equal(event, 'workbench_generation_failed');
+    assert.deepEqual({...details}, category === 'provider_http' ? {category, status:503} : {category});
+    if (category === 'incomplete_draft') assert.match(error, /narrower brief/i);
+    if (remaining) assert.match(error, new RegExp(remaining + ' of 8 remaining'));
+    else {
+      assert.match(error, /hourly limit.*reset/i);
+      assert.doesNotMatch(error, /try again|resubmit/i);
+    }
+  }
+});
+
+test('Workbench denial reports zero without implying the rejected request counted', async () => {
+  const {post, calls} = harness({tier:'paid', quotaAllowed:false});
+  const result = await post({kind:'report', prompt:'Draft a brief'}, {authenticated:true, artifact:true});
+  assert.equal(result.status, 429);
+  assert.equal(result.headers.get('x-ratelimit-remaining'), '0');
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.doesNotMatch((await result.json()).error, /counted/i);
+  assert.equal(calls.length, 0);
 });
