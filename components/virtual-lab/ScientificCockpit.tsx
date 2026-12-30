@@ -230,7 +230,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
     {instrument&&<><p className="text-sm"><strong>{filename}</strong> · {instrument.readings.length} parsed readings · {instrument.rejected} rejected · {instrument.format}</p>
      {instrument.rejected > 0 && <details key={fileHash} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
       <summary className="cursor-pointer font-semibold">Why were records rejected?</summary>
-      <p className="mt-2">Count data records from 1, skipping empty lines{instrument.format === 'CSV' ? ' and the header. A quoted field can span several lines' : ''}.</p>
+      <p className="mt-2">Count data records from 1, skipping blank lines{instrument.format === 'CSV' ? ' and the header. A quoted field can span several lines' : ''}.</p>
       <ul className="mt-2 space-y-1">
        {instrument.rejectionExamples.map(({record, reason}) => <li key={record}>Record {record} — {reason}</li>)}
       </ul>

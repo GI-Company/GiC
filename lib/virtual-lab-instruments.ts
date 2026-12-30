@@ -28,7 +28,7 @@ function* csvRecords(text: string): Generator<string[] | null> {
  for (let i = 0; i <= text.length; i++) {
   const c = text[i];
   if (i === text.length || (!quoted && (c === '\n' || c === '\r'))) {
-   if (fields.length || field || closed || quoted || invalid) {
+   if (fields.length || field.trim() || closed || quoted || invalid) {
     fields.push(field.trim());
     yield quoted || invalid ? null : fields;
    }
@@ -148,7 +148,7 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
  const csv=/\.csv$/i.test(filename);
  const records = csv ? csvRecords(text) : null;
  const schema = records ? csvHeader(records.next().value ?? null) : [];
- const lines = records ?? text.split(/\r?\n/).filter(Boolean);
+ const lines = records ?? text.split(/\r?\n/).filter(line => line.trim());
  const readings:Reading[]=[];let rejected=0, invalidFields=false, invalidTime=false, duplicateField=false;
  // Use logical data records, since one quoted CSV record can span multiple lines.
  const rejectionExamples: InstrumentImport['rejectionExamples'] = [];
