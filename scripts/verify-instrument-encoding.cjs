@@ -166,3 +166,20 @@ test('JSONL treats numeric identifiers as text even at rounding and overflow bou
   assert.equal(data.rejected, 1);
   assert.deepEqual(Array.from(data.channels), labels);
 });
+
+test('instrument imports reject nonzero readings and times that round to zero', () => {
+  for (const [filename, source] of [
+    ['data.csv', 'signal,t\n1e-999,2\n2,-1E-500\n"0.0001e-322",3\n-0.00e-999,0\n5e-324,1'],
+    ['data.jsonl', [
+      '{"signal":1e-999,"t":2}',
+      String.raw`{"signal":2,"\u0074":-1E-500}`,
+      '{"signal":"0.0001e-322","t":3}',
+      '{"signal":-0.00e-999,"t":0,"meta":{"value":1e-999}}',
+      '{"signal":5e-324,"t":1}',
+    ].join('\n')],
+  ]) {
+    const data = parseInstrumentBytes(new TextEncoder().encode(source).buffer, filename);
+    assert.equal(data.rejected, 3, filename);
+    assert.deepEqual(Array.from(data.readings, r => [r.value, r.time]), [[-0, 0], [Number.MIN_VALUE, 1]]);
+  }
+});
