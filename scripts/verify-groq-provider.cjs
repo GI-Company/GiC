@@ -144,7 +144,9 @@ test('workbench remains gated and only prepares a checked artifact for paid acce
 
 test('quota denial and an unconfigured provider do not start inference', async () => {
   const capped=harness({quotaAllowed:false});
-  assert.equal((await capped.post({message:'Hello'})).status,429);
+  const denial = await capped.post({message:'Hello'});
+  assert.equal(denial.status,429);
+  assert.doesNotMatch((await denial.json()).error, /this request counted/i);
   assert.equal(capped.calls.length,0);
   const noKey=harness({key:''});
   assert.equal((await noKey.post({message:'Hello'})).status,503);
@@ -476,7 +478,7 @@ test('a duplicate marker cannot authorize a legacy inference request', async () 
 });
 
 test('provider rejection after a quota claim cannot spend another turn on an identical retry', async () => {
-  for (const status of [400, 401, 403, 409, 429]) {
+  for (const status of [400, 401, 403, 409, 429, 503]) {
     const receipts = new Set();
     const {post, calls} = harness({
       replies:[new Response('private provider detail', {status}), {content:'Unexpected replay'}],
@@ -501,6 +503,9 @@ test('provider rejection after a quota claim cannot spend another turn on an ide
     assert.equal(retry.response.headers.get('x-ratelimit-remaining'), null);
     assert.doesNotMatch(JSON.stringify(first.data), /private provider detail/);
     assert.equal(retry.response.status, 409);
+    assert.match(first.data.error, /This request counted toward your limit/);
+    assert.match(first.data.error, /edit.*another turn/i);
+    if (status === 429) assert.match(first.data.error, /Groq.*temporarily/i);
   }
 });
 
@@ -584,6 +589,10 @@ test('workspace provider failure reports the confirmed allowance without retryin
   const result = await post({message:'Draft a report', workspace_agent:true}, {authenticated:true});
   assert.equal(result.status, 502);
   assert.equal(claims, 1);
+  const {error} = await result.json();
+  assert.match(error, /workspace is unchanged/i);
+  assert.match(error, /This request counted toward your limit/);
+  assert.match(error, /resending.*another turn/i);
   assert.equal(result.headers.get('x-ratelimit-remaining'), '72');
   assert.equal(result.headers.get('x-ratelimit-limit'), '100');
   assert.equal(result.headers.get('x-ratelimit-reset'), '2030-01-01T00:00:00Z');
@@ -606,4 +615,18 @@ test('incomplete JSON successes cannot settle a pending INTENT claim', async () 
   assert.equal(new Set(ids).size, 1);
   await sender.post('same');
   assert.notEqual(ids.at(-1), ids[0]);
+});
+
+test('web search failure on the last turn reports zero without suggesting another submission', async () => {
+  const {post, calls} = harness({
+    replies: [new Response('private detail', {status:503})],
+    claim: () => Response.json([{allowed:true, duplicate:false, remaining:0, reset_at:'2030-01-01T00:00:00Z'}]),
+  });
+  const result = await post({message:'Find a source.', search:true}, {requestId:crypto.randomUUID()});
+  assert.equal(result.status, 502);
+  assert.equal(result.headers.get('x-ratelimit-remaining'), '0');
+  assert.equal(calls.length, 1);
+  const {error} = await result.json();
+  assert.match(error, /web search.*last available turn/i);
+  assert.doesNotMatch(error, /try again|edit|resend|private detail/i);
 });

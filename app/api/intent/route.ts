@@ -212,12 +212,22 @@ export async function POST(request: NextRequest) {
     return withQuota(response);
   }
 
+  // Only an allowed claim confirms that this failed turn was counted.
+  const countedFailure = (message: string, status: 502 | 503) => {
+    const notice = quota.remaining === 0
+      ? 'This request used your last available turn.'
+      : requestId
+        ? 'This request counted toward your limit. Editing and resending can use another turn.'
+        : 'This request counted toward your limit. Resending can use another turn.';
+    return withQuota(error(`${message} ${notice}`, status));
+  };
+
   if (workspaceTier) {
     try {
       const agent = await runWorkspaceAgent({ key: groqKey, model: groqModelForMode(tier === 'enhanced' ? 'enhanced' : 'medium'), goal: message, context: body.conversation_context, tier: workspaceTier });
       const response = NextResponse.json({ session_id: typeof body.session_id === 'string' ? body.session_id : randomUUID(), answer: agent.answer, workspace_action: agent.action, activity: agent.activity, sources: [], warning: null, mode: 'fast', provider: 'groq' }, { headers: jsonHeaders });
       return withQuota(response);
-    } catch { return withQuota(error('Workspace agent unavailable. Your workspace is unchanged.', 502)); }
+    } catch { return countedFailure('Workspace agent unavailable. Your workspace is unchanged.', 502); }
   }
 
   const requestedMode = modeFrom(body.model ?? body.mode);
@@ -286,7 +296,7 @@ export async function POST(request: NextRequest) {
         });
         if (!upstream.ok) {
           lastStatus = upstream.status;
-          lastMessage = upstream.status === 429 ? 'Groq rate limit reached. Please try again later.' : 'Groq inference is unavailable.';
+          lastMessage = upstream.status === 429 ? 'Groq is temporarily limiting inference requests.' : 'Groq inference is unavailable.';
           throw new Error('Groq request rejected.');
         }
         const data = await upstream.json() as {
@@ -385,11 +395,14 @@ export async function POST(request: NextRequest) {
       return withQuota(response);
     } catch {
       console.warn('[loosemouth:groq] inference failed', { model, searchEnabled });
-      if (lastStatus === 502) lastMessage = searchEnabled ? 'Web search is temporarily unavailable. Turn off Web to use normal chat, or try again.' : 'Hosted inference is temporarily unavailable.';
+      if (lastStatus === 502 && searchEnabled) {
+        lastMessage = 'Web search is temporarily unavailable.';
+        if (quota.remaining > 0) lastMessage += ' Turn off Web to use normal chat.';
+      }
     }
   }
 
   // The turn was claimed before contacting Groq. Forwarding a provider 4xx
   // as a client error can discard the retry key and charge a second turn.
-  return withQuota(error(lastMessage, lastStatus === 429 ? 503 : 502));
+  return countedFailure(lastMessage, lastStatus === 429 ? 503 : 502);
 }
