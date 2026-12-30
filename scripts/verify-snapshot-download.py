@@ -55,14 +55,21 @@ def check(browser, compare=False, paired=False):
 
         if paired:
             rows.pop()
+            def add_pairs(data, values):
+                readings = data['dataset']['readings']
+                for (channel, unit), value in zip([('X · Y', 'V'), ('X', 'Y · V')], values):
+                    readings.append(dict(index=len(readings), channel=channel, unit=unit, time=None, value=value))
+                body = json.dumps(data)
+                return dict(body=body, sha256=hashlib.sha256(body.encode()).hexdigest())
+
+            rows[1].update(add_pairs(json.loads(rows[1]['body']), [20, 30]))
             data['dataset']['readings'] = [
                 dict(index=i, channel=name, unit=unit, time=None, value=value)
                 for i, (name, unit, value) in enumerate([
                     ('Y', 'V', 4), ('X', 'mV', 50), ('X', 'V', 8), ('Y', 'V', 6)
                 ])
             ]
-            body = json.dumps(data)
-            rows[0] = dict(META, body=body, sha256=hashlib.sha256(body.encode()).hexdigest())
+            rows[0].update(add_pairs(data, [10, 15]))
 
     page = browser.new_page(service_workers='block', viewport={'width': 390, 'height': 844})
 
@@ -96,12 +103,18 @@ def check(browser, compare=False, paired=False):
         coverage = page.get_by_role('region', name='Attached readings')
         if paired:
             match = coverage.get_by_role('combobox', name='Compare channel and unit')
-            expect(match.locator('option')).to_have_text(['Y · V', 'X · V'])
+            expect(match.locator('option')).to_have_text([
+                '"Y" · "V"', '"X" · "V"', '"X · Y" · "V"', '"X" · "Y · V"'
+            ])
             expect(coverage).to_contain_text('A: 2 samples · Mean 5')
             expect(coverage).to_contain_text('B: 1 sample · Mean 1')
-            match.press('End')
+            match.press('ArrowDown')
             expect(coverage).to_contain_text('A: 1 sample · Mean 8')
             expect(coverage).to_contain_text('B: 1 sample · Mean 0')
+            match.press('ArrowDown')
+            expect(coverage).to_contain_text('B: 1 sample · Mean 20')
+            match.press('End')
+            expect(coverage).to_contain_text('B: 1 sample · Mean 30')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.close()
             print('Snapshot comparison matches reordered channels and excludes mismatched units')
