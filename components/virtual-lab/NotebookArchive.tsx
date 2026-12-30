@@ -82,7 +82,27 @@ function Review({snapshot,index,select}:{snapshot:Snapshot;index:number;select:(
 }
 
 type View = { snapshot:Snapshot; index:number };
+function readingCounts(dataset: Snapshot['dataset']) {
+  return dataset ? `${dataset.readings.length} accepted · ${dataset.rejected} rejected` : 'No readings attached';
+}
+
 function Comparison({a,b}:{a:View;b:View}) {
+  const first = a.snapshot.dataset, second = b.snapshot.dataset;
+  return <>
+    <EntryComparison a={a} b={b}/>
+    {(first || second) && <section aria-label="Attached readings" className="rounded-xl bg-slate-50 p-3 text-sm">
+      <h5 className="font-semibold">Attached readings · All channels</h5>
+      <p>A: {readingCounts(first)}</p>
+      <p>B: {readingCounts(second)}</p>
+      <p className="mt-2 text-xs text-slate-700">Entry comparisons exclude attached readings.
+        {((first?.rejected ?? 0) > 0 || (second?.rejected ?? 0) > 0) &&
+          <strong className="text-amber-900"> Statistics exclude rejected rows.</strong>}
+      </p>
+    </section>}
+  </>;
+}
+
+function EntryComparison({a,b}:{a:View;b:View}) {
   const left=a.snapshot.events[a.index], right=b.snapshot.events[b.index];
   if (left.kind!==right.kind || left.state!==right.state)
     return <p className="text-sm">Choose two entries of the same kind and evidence status to compare fields.</p>;
@@ -96,7 +116,7 @@ function Comparison({a,b}:{a:View;b:View}) {
         <th className="p-2 font-medium">{d.field}</th><td className="p-2">{d.before}</td><td className="bg-blue-50 p-2">{d.after}</td>
       </tr>)}</tbody>
     </table>
-    <p className="mt-2 text-xs text-slate-600">{changes.length > 50 ? 'Showing the first 50 differences. ' : ''}Arrays show the first changed index, starting at zero, and both lengths if they differ. Attached readings are separate from entry comparisons.</p>
+    <p className="mt-2 text-xs text-slate-600">{changes.length > 50 ? 'Showing the first 50 differences. ' : ''}Arrays show the first changed index, starting at zero, and both lengths if they differ.</p>
   </div>;
 }
 
