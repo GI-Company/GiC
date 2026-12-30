@@ -83,7 +83,7 @@ def check(browser):
     next_csv = b'channel,value,time\ny,12,0\ny,1e-999,1\ny,40,-1e-500\ny,16,3'
     upload.set_input_files(dict(name='next.csv', mimeType='text/csv', buffer=next_csv))
     expect(stats.locator('dd')).to_have_text(['2', '12', '16', '14', '2'])
-    expect(page.get_by_text('2 parsed readings · 2 rejected', exact=False)).to_be_visible()
+    expect(page.get_by_text('next.csv · 2 parsed readings · 2 rejected · CSV', exact=True)).to_be_visible()
     expect(digest).to_have_text('SHA-256: ' + sha256(next_csv).hexdigest())
     page.get_by_role('button', name='Back to overview').press('Enter')
     expect(page.get_by_role('heading', name='Research overview')).to_be_focused()
