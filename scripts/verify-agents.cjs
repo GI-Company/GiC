@@ -68,7 +68,7 @@ function accessHarness(tier='free',status='active',authenticated=true){
   const u=String(url);
   if(u.includes('/auth/v1/user'))return {ok:authenticated,json:async()=>({id:'test-user'})};
   if(u.includes('billing_entitlements'))return {ok:true,json:async()=>[{tier,subscription_status:status}]};
-  if(u.includes('consume_inference_quota')){h.count.quota++;return {ok:true,json:async()=>[{allowed:true,remaining:7}]};}
+  if(u.includes('consume_inference_quota')){h.count.quota++;return {ok:true,json:async()=>[{allowed:true,remaining:7,reset_at:'2030-01-01T00:00:00Z'}]};}
   h.count.provider++;throw Error('Unexpected provider access');
  };return h;
 }
@@ -90,6 +90,67 @@ test('lab rejects cross-origin calls and invalid protocols before consuming exec
  const h=accessHarness('paid'),route=h.load('app/api/virtual-lab/route');
  const cross=new NextRequest('https://example.com/api/virtual-lab',{method:'POST',headers:{Origin:'https://other.example','Content-Type':'application/json'},body:'{}'});assert.equal((await route.POST(cross)).status,403);
  assert.equal((await route.POST(request('POST',{action:'run',protocol:{parameter:'concentration',values:[0,1],duration:10000}}))).status,400);assert.equal(h.count.quota,0);
+});
+
+test('invalid AI briefs leave Virtual Lab quota and provider untouched', async () => {
+  const h = accessHarness('paid');
+  const route = h.load('app/api/virtual-lab/route');
+  const protocol = h.load('lib/virtual-lab-demo').DEFAULT_PROPOSAL;
+  for (const goal of [null, '  ', 'x'.repeat(4001)]) {
+    const response = await route.POST(request('POST', {action:'agent', protocol, goal}));
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual(h.count, {quota:0, provider:0});
+});
+
+test('valid Lab AI briefs still require an affirmative quota decision', async () => {
+  for (const status of [429, 503]) {
+    const h = accessHarness('paid');
+    const upstream = h.fetch;
+    h.fetch = async (url, init) => {
+      if (!String(url).includes('consume_inference_quota')) return upstream(url, init);
+      h.count.quota++;
+      return {ok:status === 429, json:async () => [{allowed:false, remaining:0, reset_at:'2030-01-01T00:00:00Z'}]};
+    };
+    const route = h.load('app/api/virtual-lab/route');
+    const protocol = h.load('lib/virtual-lab-demo').DEFAULT_PROPOSAL;
+    const response = await route.POST(request('POST', {action:'agent', protocol, goal:'Inspect'}));
+    assert.equal(response.status, status);
+    assert.deepEqual(h.count, {quota:1, provider:0});
+  }
+});
+
+test('Virtual Lab feedback rejects invalid input before quota and stores valid Unicode once', async () => {
+  const h = accessHarness();
+  const upstream = h.fetch;
+  const writes = [];
+  h.fetch = async (url, init) => {
+    if (String(url).endsWith('/virtual_lab_beta_feedback')) {
+      writes.push(JSON.parse(init.body));
+      return {ok:true};
+    }
+    return upstream(url, init);
+  };
+  const route = h.load('app/api/virtual-lab/feedback/route');
+  const send = raw => route.POST(new NextRequest('https://example.com/api/virtual-lab/feedback', {
+    method:'POST', headers:{Authorization:'Bearer fake-session', 'Content-Type':'application/json'}, body:raw,
+  }));
+  const valid = {category:'bug', details:'12345678901234🔬', release_version:'v1.0'};
+  const statuses = [];
+  for (const raw of [
+    '{',
+    JSON.stringify({...valid, category:['bug']}),
+    JSON.stringify({...valid, details:' 1234567890123🔬 '}),
+    JSON.stringify({...valid, details:'123456789012345\u0000'}),
+    JSON.stringify({...valid, details:'123456789012345\ud800'}),
+  ]) statuses.push((await send(raw)).status);
+  assert.deepEqual(statuses, [400,400,400,400,400]);
+  assert.equal(h.count.quota, 0);
+  assert.equal(writes.length, 0);
+  assert.equal((await send(JSON.stringify(valid))).status, 201);
+  assert.equal(h.count.quota, 1);
+  assert.deepEqual(writes, [{...valid, user_id:'test-user'}]);
+  assert.equal(h.count.provider, 0);
 });
 
 test('subscription lookup outages fail closed with recovery, never an upgrade demand',async()=>{
@@ -171,7 +232,7 @@ test('RHO API retains subscription gates, input validation, quotas and simulated
  }
  const h=accessHarness('paid'),route=h.load('app/api/virtual-lab/route'),rho=h.load('lib/virtual-lab-rhodopsin');
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:{...rho.RHO_PRESETS.p23h.protocol,clearance:Infinity}}))).status,400);assert.equal(h.count.quota,0);
- const upstream=h.fetch;h.fetch=async(...args)=>String(args[0]).includes('consume_inference_quota')?{ok:true,json:async()=>[{allowed:false,remaining:0}]}:upstream(...args);
+ const upstream=h.fetch;h.fetch=async(...args)=>String(args[0]).includes('consume_inference_quota')?{ok:true,json:async()=>[{allowed:false,remaining:0,reset_at:'2030-01-01T00:00:00Z'}]}:upstream(...args);
  assert.equal((await route.POST(request('POST',{action:'rho_run',protocol:rho.RHO_PRESETS.p23h.protocol}))).status,429);
 });
 
@@ -391,4 +452,44 @@ test('Blank sensor and units aliases use the same series as omitted labels',()=>
   assert.deepEqual(Array.from(result.units),['unspecified','V']);
   assert.deepEqual(Array.from(instrumentSeries(result.readings),group=>instrumentStatistics(group).mean),[2,5]);
  }
+});
+
+test('malformed auth identities never reach lab billing or quota checks', async () => {
+  for (const id of [42, {}, ['test-user'], '   ', ' test-user ']) {
+    const h = accessHarness('paid');
+    const upstream = h.fetch;
+    const calls = [];
+    h.fetch = async (url, init) => {
+      if (String(url).includes('/auth/v1/user')) return {ok:true, json:async()=>({id})};
+      calls.push(String(url));
+      return upstream(url, init);
+    };
+    const route = h.load('app/api/virtual-lab/route');
+    assert.equal((await route.GET(request())).status, 401);
+    assert.equal((await route.POST(request('POST', {action:'run'}))).status, 401);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('notebook access keeps verified identity when lab execution quota is unavailable', async () => {
+  const h = accessHarness('paid');
+  const upstream = h.fetch;
+  const actors = [];
+  h.fetch = async (url, init) => {
+    if (!String(url).includes('consume_inference_quota')) return upstream(url, init);
+    actors.push(JSON.parse(init.body).p_actor_key);
+    return {ok:false, status:503};
+  };
+  const route = h.load('app/api/virtual-lab/route');
+  const access = await route.GET(request());
+  assert.equal(access.status, 200);
+  assert.equal(access.headers.get('cache-control'), 'no-store');
+  assert.equal((await access.json()).accountId, 'test-user');
+  assert.deepEqual(actors, []);
+  const protocol = h.load('lib/virtual-lab-demo').DEFAULT_PROPOSAL;
+  const run = await route.POST(request('POST', {action:'run', protocol, accountId:'other'}));
+  assert.equal(run.status, 503);
+  const digest = require('node:crypto').createHash('sha256').update('lab-run:test-user').digest('hex');
+  assert.deepEqual(actors, ['artifact:' + digest]);
+  assert.equal(h.count.provider, 0);
 });

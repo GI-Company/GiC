@@ -456,6 +456,11 @@ function sessionHarness() {
       return {response, data:await response.json()};
     }},
     crypto, trackConversion:ignore, setMessage:ignore, setImageAttachment:ignore,
+    billing:{tier:'free', limit:5},
+    setReportedLimit:value => { state.limit = value; },
+    setQuotaRemaining:value => { state.remaining = value; },
+    setQuotaResetAt:value => { state.reset = value; },
+    setUpgradeNotice:value => { state.notice = value; },
     setBusy:value => { state.busy = value; },
     setSessionId:value => { state.sessionId = value; },
     setTurns:update => { state.turns = typeof update === 'function' ? update(state.turns) : update; },
@@ -549,7 +554,7 @@ test('INTENT delivers counted responses even when upgrade preferences are blocke
       crypto, localStorage:{getItem:denied}, trackConversion:ignore, setMessage:ignore,
       setBusy:ignore, setImageAttachment:ignore, setSessionId:ignore, setUpgradeNotice:ignore,
       setTurns:update => { turns = update(turns); }, setError:value => { error = value; },
-      setReportedLimit:ignore, setQuotaRemaining:value => { remaining = value; },
+      setQuotaResetAt:ignore, setReportedLimit:ignore, setQuotaRemaining:value => { remaining = value; },
     });
     await send({preventDefault:ignore});
     assert.equal(error, '');
@@ -643,6 +648,24 @@ test('refresh rejects unusable expiry without replacing the saved session', asyn
     assert.equal(h.storage.get(key), saved);
     h.fetch = async () => ({ok:true, json:async () => rotated});
     assert.equal(await read(), 'rotated');
+  }
+});
+
+test('INTENT only displays confirmed balances after request failures', async () => {
+  const reset = '2030-01-01T00:00:00Z';
+  for (const [status, count] of [[503,null], [409,null], [429,null], [0,null], [502,2], [429,0]]) {
+    const {state, submit, finish} = sessionHarness();
+    Object.assign(state, {remaining:3, limit:5, reset:'old', notice:true});
+    if (!status) state.intentSender.post = async () => { throw new Error('offline'); };
+    else finish(Response.json({error:'Unavailable'}, {status, headers:count === null ? {} : {
+      'X-RateLimit-Remaining':String(count), 'X-RateLimit-Limit':'5', 'X-RateLimit-Reset':reset,
+    }}));
+    await submit();
+    assert.equal(state.remaining, count, 'status ' + status);
+    assert.equal(state.reset, count === null ? null : reset);
+    assert.equal(state.limit, count === null ? null : 5);
+    assert.equal(state.notice, false);
+    assert.equal(state.busy, false);
   }
 });
 

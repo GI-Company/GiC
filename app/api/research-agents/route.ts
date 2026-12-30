@@ -1,3 +1,4 @@
+import { QUOTA_UNAVAILABLE } from '@/lib/inference-quota';
 import { createHash } from 'node:crypto';
 import { SUPABASE_URL } from '@/lib/supabase-public';
 import { NextRequest, NextResponse } from 'next/server';
@@ -97,7 +98,7 @@ export async function POST(req:NextRequest){
   });}catch{}
  };
  const quota=await consumeWorkbenchQuota(me.id);
- if(!quota.configured){await complete('failed');return error('Usage limits are not configured.',503);}
+ if(!quota){await complete('failed');return error(QUOTA_UNAVAILABLE,503);}
  if(!quota.allowed){await complete('failed');return error('Research assistant usage limit reached. Try again after the hourly reset.',429);}
  try{
   const timeout=AbortSignal.timeout(30000);
