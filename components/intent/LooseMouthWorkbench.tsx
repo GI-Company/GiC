@@ -251,7 +251,9 @@ export default function LooseMouthWorkbench({
   const [operation, setOperation] = useState<'generate' | 'save' | 'delete' | null>(null);
   const [notice, setNotice] = useState('');
   const [previousDraft, setPreviousDraft] = useState<{ content: Record<string, unknown>; prompt: string } | null>(null);
-  const [loadingItems, setLoadingItems] = useState(true);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [listAttempt, setListAttempt] = useState(0);
+  const loadingItems = listState === 'loading';
   const [error, setError] = useState('');
   const [activity, setActivity] = useState<WorkbenchActivity[]>([]);
   const [reportMode, setReportMode] = useState<'preview' | 'edit'>('preview');
@@ -285,13 +287,16 @@ export default function LooseMouthWorkbench({
     // Workbench appear without discarding this window's independent editor draft.
     if (!isActive) return;
     let active = true;
-    setLoadingItems(true);
+    setListState('loading');
     void listArtifacts(accessToken, userId)
-      .then((next) => { if (active) setItems(next); })
-      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'Saved builds could not be loaded.'); })
-      .finally(() => { if (active) setLoadingItems(false); });
+      .then((next) => {
+        if (!active) return;
+        setItems(next);
+        setListState('ready');
+      })
+      .catch(() => { if (active) setListState('failed'); });
     return () => { active = false; };
-  }, [accessToken, userId, isActive]);
+  }, [accessToken, userId, isActive, listAttempt]);
 
   const files = useMemo(() => appletFiles(draft), [draft]);
   const reportMarkdown = typeof draft?.markdown === 'string' ? draft.markdown : '';
@@ -536,6 +541,16 @@ export default function LooseMouthWorkbench({
     }
   }
 
+  const listFailure = listState === 'failed' && (
+    <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-amber-900">
+      <p role="alert">{items.length ? 'Saved builds may be out of date.' : 'Could not load saved builds.'}</p>
+      <button type="button" disabled={busy} onClick={() => setListAttempt(attempt => attempt + 1)}
+        className="min-h-11 font-semibold text-blue-700 underline disabled:opacity-50">
+        Retry saved builds
+      </button>
+    </div>
+  );
+
   const currentFile = files.find((file) => file.path === activeFile) || files[0];
 
   function closeWindow() {
@@ -576,9 +591,10 @@ export default function LooseMouthWorkbench({
           <div className="mt-6 min-h-0 flex-1 overflow-y-auto">
             <div className="flex items-center justify-between">
               <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-slate-500">Saved builds</p>
-              <span className="text-[10px] text-slate-400">{loadingItems ? 'Loading…' : items.length}</span>
+              <span className="text-[10px] text-slate-400">{loadingItems ? 'Loading…' : listState === 'ready' ? items.length : null}</span>
             </div>
             <div className="mt-2 space-y-1">
+              {listFailure}
               {items.map((item) => (
                 <button
                   key={item.id}
@@ -590,7 +606,7 @@ export default function LooseMouthWorkbench({
                   <span className="mt-1 block text-[10px] uppercase tracking-[.1em] text-slate-500">{item.kind} · v{item.version}</span>
                 </button>
               ))}
-              {!loadingItems && items.length === 0 && <p className="rounded-xl bg-white px-3 py-3 text-xs leading-5 text-slate-500">Saved reports and applets will appear here.</p>}
+              {listState === 'ready' && items.length === 0 && <p className="rounded-xl bg-white px-3 py-3 text-xs leading-5 text-slate-500">Saved reports and applets will appear here.</p>}
             </div>
           </div>
         </aside>
@@ -668,9 +684,11 @@ export default function LooseMouthWorkbench({
             <span role="status" className="ml-auto shrink-0 text-xs text-slate-500">{hasUnsavedDraft ? 'Unsaved changes' : active ? `Saved · v${active.version}` : 'New brief'}</span>
           </div>
 
-          <div className="shrink-0 border-b border-slate-200 px-4 py-2 lg:hidden"><label className="flex items-center gap-2 text-xs font-semibold text-slate-600">Saved builds<select aria-label="Open saved build" disabled={busy || loadingItems} value={active?.id || ''} onChange={(event) => { const item = items.find((item) => item.id === event.target.value); if (item) openArtifact(item); }} className="min-w-0 flex-1 rounded-lg border border-slate-200 p-2"><option value="">{loadingItems ? 'Loading…' : items.length ? 'Choose a saved build' : 'No saved builds yet'}</option>{items.map((item) => <option key={item.id} value={item.id}>{item.title} · v{item.version}</option>)}</select></label></div>
+          <div className="shrink-0 border-b border-slate-200 px-4 py-2 lg:hidden"><label className="flex items-center gap-2 text-xs font-semibold text-slate-600">Saved builds<select aria-label="Open saved build" disabled={busy || loadingItems || !items.length} value={active?.id || ''} onChange={(event) => { const item = items.find((item) => item.id === event.target.value); if (item) openArtifact(item); }} className="min-w-0 flex-1 rounded-lg border border-slate-200 p-2"><option value="">{loadingItems ? 'Loading…' : items.length ? 'Choose a saved build' : listState === 'failed' ? 'Unavailable' : 'No saved builds yet'}</option>{items.map((item) => <option key={item.id} value={item.id}>{item.title} · v{item.version}</option>)}</select></label>
+            {listFailure}
+          </div>
 
-          <div className="grid min-h-0 flex-1 overflow-y-auto overscroll-contain lg:grid-cols-[360px_minmax(0,1fr)] lg:overflow-hidden">
+          <div className="grid min-h-0 flex-1 auto-rows-max overflow-y-auto overscroll-contain lg:auto-rows-auto lg:grid-cols-[360px_minmax(0,1fr)] lg:overflow-hidden">
             <div className="min-h-0 border-b border-slate-200 p-4 lg:overflow-y-auto lg:overscroll-contain lg:border-b-0 lg:border-r">
               <p className="text-xs font-semibold uppercase tracking-[.13em] text-slate-500">{kind === 'report' ? 'Report brief' : 'Applet brief'}</p>
               {kind === 'applet' && draft && <label className="mt-2 block text-xs font-semibold text-slate-600">Applet title<input aria-label="Artifact title" value={artifactTitle} maxLength={160} disabled={busy} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm text-slate-900" /></label>}

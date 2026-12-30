@@ -16,11 +16,29 @@ async function checked<T>(response: Response): Promise<T> {
   if (response.status === 204 || response.headers.get('content-length') === '0') return undefined as T;
   return await response.json() as T;
 }
+function isSavedBuild(value: unknown, userId: string): value is LooseMouthArtifact {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Partial<LooseMouthArtifact>;
+  return row.user_id === userId && typeof row.id === 'string' && row.id.length > 0
+    && (row.conversation_id === null || typeof row.conversation_id === 'string')
+    && (row.kind === 'report' || row.kind === 'applet')
+    && typeof row.title === 'string' && row.title.length > 0 && typeof row.prompt === 'string'
+    && !!row.content && typeof row.content === 'object' && !Array.isArray(row.content)
+    && typeof row.version === 'number' && Number.isInteger(row.version) && row.version > 0
+    && typeof row.created_at === 'string' && typeof row.updated_at === 'string';
+}
+
 export async function listArtifacts(token: string, userId: string) {
   const url = new URL('/rest/v1/loosemouth_artifacts', SUPABASE_URL);
   url.searchParams.set('select','id,user_id,conversation_id,kind,title,prompt,content,version,created_at,updated_at');
   url.searchParams.set('user_id',`eq.${userId}`); url.searchParams.set('order','updated_at.desc'); url.searchParams.set('limit','50');
-  return checked<LooseMouthArtifact[]>(await fetch(url,{headers:headers(token),cache:'no-store'}));
+  const response = await fetch(url, { headers: headers(token), cache: 'no-store' });
+  if (!response.ok) throw new Error('Saved builds unavailable.');
+  const rows: unknown = await response.json();
+  if (!Array.isArray(rows) || !rows.every(row => isSavedBuild(row, userId))) {
+    throw new Error('Invalid saved builds response.');
+  }
+  return rows;
 }
 export async function createArtifact(token:string,userId:string,value:{conversation_id?:string|null;kind:ArtifactKind;title:string;prompt:string;content:Record<string,unknown>}) {
   const url=new URL('/rest/v1/loosemouth_artifacts',SUPABASE_URL);
