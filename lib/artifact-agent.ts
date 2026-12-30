@@ -1,4 +1,9 @@
 import { GROQ_CHAT_URL, reasoningForGroq } from '@/lib/groq-provider';
+export class ArtifactProviderError extends Error {
+  constructor(readonly status: number) {
+    super('The workbench agent is temporarily unavailable. Your existing draft is unchanged.');
+  }
+}
 export class IncompleteDraftError extends Error {}
 export type WorkbenchActivity = {tool:string;status:'completed'|'rejected';summary:string};
 type ArtifactAgentOptions = {key:string;model:string;kind:'report'|'applet';prompt:string;context:string;current:unknown;normalize:(kind:'report'|'applet',value:Record<string,unknown>)=>Record<string,unknown>};
@@ -20,7 +25,7 @@ export async function runArtifactAgent({key,model,kind,prompt,context,current,no
   const timeout=AbortSignal.timeout(65_000);
   for(let step=0;step<5;step++) {
     const response=await fetch(GROQ_CHAT_URL,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},cache:'no-store',signal:timeout,body:JSON.stringify({model,messages,tools,tool_choice:'required',temperature:0.3,...reasoningForGroq(model,'low'),max_completion_tokens:kind==='applet'?5500:4500})});
-    if(!response.ok) throw new Error('The workbench agent is temporarily unavailable. Your existing draft is unchanged.');
+    if(!response.ok) throw new ArtifactProviderError(response.status);
     const data=await response.json() as {choices?:{message?:{content?:string;tool_calls?:{id:string;type:string;function:{name:string;arguments:string}}[]}}[]};
     const message=data.choices?.[0]?.message,requested=message?.tool_calls||[];
     if(!requested.length || requested.length>4 || calls+requested.length>10) throw new IncompleteDraftError('The workbench agent did not complete a checked draft. Try a narrower brief.');
