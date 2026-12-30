@@ -25,6 +25,7 @@ import {
   type LooseMouthArtifact,
 } from '@/lib/loosemouth-artifacts';
 import type { WorkbenchActivity } from '@/lib/artifact-agent';
+import { requestGeneration } from '@/lib/workbench-generation';
 import AssistantMessage from '@/components/intent/AssistantMessage';
 import type { WorkbenchTab } from '@/components/intent/WorkbenchDock';
 
@@ -368,7 +369,7 @@ export default function LooseMouthWorkbench({
     setNotice('');
     setError('');
     try {
-      const response = await fetch('/api/intent/artifact', {
+      const data = await requestGeneration(kind, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -384,14 +385,12 @@ export default function LooseMouthWorkbench({
             : undefined,
         }),
       });
-      const data = await response.json() as { error?: string; artifact?: Record<string, unknown>; activity?: WorkbenchActivity[] };
-      if (!response.ok || !data.artifact) throw new Error(data.error || 'Generation failed.');
       if (draft) setPreviousDraft({ content: draft, prompt });
       else setPreviousDraft(null);
       if (revision) setPrompt(buildPrompt);
       setDraft(data.artifact);
       setNotice(kind === 'report' ? 'Draft ready. Review the report, then save or export it.' : 'Draft ready. Run the preview to try it, then save or download it.');
-      setActivity(data.activity || []);
+      setActivity(data.activity);
       const generatedTitle = data.artifact.title;
       if (/^(Report|Applet) \d+$/.test(name) && typeof generatedTitle === 'string' && generatedTitle.trim()) {
         onRename(generatedTitle.trim().slice(0, 64), true);
