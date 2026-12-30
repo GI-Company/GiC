@@ -227,7 +227,16 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
      <button type="button" onClick={removeInstrument} className="min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Remove dataset from inspector</button>
      <p className="text-sm text-slate-600">Notebook entries are kept.</p>
     </div>}
-    {instrument&&<><p className="text-sm"><strong>{filename}</strong> · {instrument.readings.length} parsed readings · {instrument.rejected} rejected · {instrument.format}</p><p className="break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">SHA-256: {fileHash}</p><p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>UNKNOWN provenance:</strong> Fingerprints only verify identical file bytes. This is not verified physical measurement or a live Sensor Node connection.</p>
+    {instrument&&<><p className="text-sm"><strong>{filename}</strong> · {instrument.readings.length} parsed readings · {instrument.rejected} rejected · {instrument.format}</p>
+     {instrument.rejected > 0 && <details key={fileHash} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      <summary className="cursor-pointer font-semibold">Why were records rejected?</summary>
+      <p className="mt-2">Count data records from 1, skipping empty lines{instrument.format === 'CSV' ? ' and the header. A quoted field can span several lines' : ''}.</p>
+      <ul className="mt-2 space-y-1">
+       {instrument.rejectionExamples.map(({record, reason}) => <li key={record}>Record {record} — {reason}</li>)}
+      </ul>
+      {instrument.rejected > instrument.rejectionExamples.length && <p className="mt-2">Showing the first {instrument.rejectionExamples.length} of {instrument.rejected} rejected records.</p>}
+     </details>}
+     <p className="break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">SHA-256: {fileHash}</p><p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>UNKNOWN provenance:</strong> Fingerprints only verify identical file bytes. This is not verified physical measurement or a live Sensor Node connection.</p>
      <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full max-w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{first.channel} · {first.unit}</option>)}</select></label>
      {stats&&<dl aria-label="Series statistics" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
       {Object.entries(stats).map(([key,val])=>(
