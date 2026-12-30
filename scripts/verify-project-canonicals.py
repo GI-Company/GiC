@@ -27,7 +27,8 @@ class Canonicals(HTMLParser):
 def read(origin, path):
     url = origin + path
     with urlopen(url, timeout=25) as response:
-        assert response.status == 200 and response.url == url, (path, response.status, response.url)
+        if response.status != 200 or response.url != url:
+            raise SystemExit(f'{path} returned {response.status} at {response.url}')
         return response.read().decode('utf-8')
 
 
@@ -38,11 +39,13 @@ if __name__ == '__main__':
     sitemap = ElementTree.fromstring(read(origin, '/sitemap.xml'))
     listed = [node.text for node in sitemap.findall('.//{*}loc')]
     for alias, canonical in PROJECTS:
-        assert listed.count(SITE + canonical) == 1, canonical
-        if alias != canonical:
-            assert SITE + alias not in listed, alias
+        if listed.count(SITE + canonical) != 1:
+            raise SystemExit(f'Expected one sitemap entry for {canonical}')
+        if alias != canonical and SITE + alias in listed:
+            raise SystemExit(f'Legacy alias {alias} appears in the sitemap')
         for path in dict.fromkeys((alias, canonical)):
             links = Canonicals()
             links.feed(read(origin, path))
-            assert links.urls == [SITE + canonical], (path, links.urls)
+            if links.urls != [SITE + canonical]:
+                raise SystemExit(f'{path} expected canonical {canonical}, got {links.urls!r}')
     print('Passed canonical tags, sitemap entries, and direct access across four dossier families')
