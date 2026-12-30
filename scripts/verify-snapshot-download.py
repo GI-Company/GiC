@@ -35,7 +35,24 @@ META = {
 }
 
 
-def check(browser):
+def check(browser, compare=False):
+    rows = [dict(META, body=BODY)]
+    if compare:
+        data = json.loads(BODY)
+        digest = 'a' * 64
+        data['events'].append(dict(data['events'][0], id='import', kind='Instrument import',
+                                   payload={'sha256': digest}))
+        data['dataset'] = {
+            'sourceHash': digest, 'rejected': 1,
+            'readings': [dict(index=i, channel=name, unit='V', time=None, value=i)
+                         for i, name in enumerate(['X', 'Y'])],
+        }
+        body = json.dumps(data)
+        rows.append(dict(META, id='b2222222-2222-2222-2222-222222222222', slot=2,
+                         body=body, sha256=hashlib.sha256(body.encode()).hexdigest()))
+
+        rows.append(dict(META, id='c3333333-3333-3333-3333-333333333333', slot=3, body=BODY))
+
     page = browser.new_page(service_workers='block', viewport={'width': 390, 'height': 844})
 
     def intercept(route):
@@ -43,8 +60,10 @@ def check(browser):
         if request.method != 'GET' or not request.url.startswith(ORIGIN + '/'):
             route.abort()
         elif request.url.startswith(ORIGIN + '/rest/v1/virtual_lab_snapshots?'):
-            rows = [dict(META, body=BODY)] if 'id=eq.' in request.url else [META]
-            route.fulfill(json=rows)
+            if 'id=eq.' in request.url:
+                route.fulfill(json=[row for row in rows if row['id'] in request.url])
+            else:
+                route.fulfill(json=[{k: v for k, v in row.items() if k != 'body'} for row in rows])
         elif request.url == ORIGIN + '/auth/v1/user':
             route.fulfill(json={'id': 'offline-fixture'})
         else:
@@ -56,8 +75,28 @@ def check(browser):
     page.goto(ORIGIN + '/local-snapshot-check', wait_until='networkidle')
     page.get_by_role('button', name='Open project history').click()
     expect(page.get_by_text('History refreshed.', exact=True)).to_be_visible()
-    page.get_by_role('button', name='Open A', exact=True).click()
+    page.get_by_role('button', name='Open A', exact=True).first.click()
     expect(page.get_by_text('SHA-256 matched', exact=False)).to_be_visible()
+    if compare:
+        page.get_by_role('button', name='Compare B').first.press('Enter')
+        page.get_by_label('Inspect entry').nth(1).select_option('0')
+        expect(page.get_by_text('These two entries have identical recorded payloads.')).to_be_visible()
+        coverage = page.get_by_role('region', name='Attached readings')
+        expect(coverage).to_contain_text('A: No readings attached')
+        expect(coverage).to_contain_text('B: 2 accepted · 1 rejected')
+        expect(coverage).to_contain_text('Statistics exclude rejected rows')
+        page.get_by_label('Inspect entry').nth(1).select_option('1')
+        expect(page.get_by_text('Choose two entries', exact=False)).to_be_visible()
+        expect(coverage).to_be_visible()
+        page.get_by_role('button', name='Compare B', exact=True).press('Enter')
+        expect(coverage).to_contain_text('B: No readings attached')
+        expect(coverage).to_contain_text('A: No readings attached')
+        expect(coverage).to_contain_text('Entry comparisons exclude attached readings')
+        expect(coverage).not_to_contain_text('Statistics exclude rejected rows')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.close()
+        print('Snapshot comparison distinguishes missing and partial data across entry selections')
+        return
     download = page.get_by_role('button', name='Download JSON')
     fallback = page.get_by_role('textbox', name='Copy snapshot JSON')
     page.evaluate("""() => {
@@ -108,3 +147,4 @@ if __name__ == '__main__':
     with sync_playwright() as playwright:
         with playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH')) as browser:
             check(browser)
+            check(browser, compare=True)
