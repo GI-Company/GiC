@@ -480,7 +480,7 @@ export default function LooseMouthWorkbench({
     setOperation('delete');
     setError('');
     try {
-      await deleteArtifact(accessToken, userId, active.id);
+      await deleteArtifact(accessToken, userId, active);
       setItems((current) => current.filter((item) => item.id !== active.id));
       resetBuild(kind, true);
       setNotice('Saved build deleted. Start a new brief when you are ready.');
