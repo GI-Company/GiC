@@ -53,6 +53,7 @@
   },
   "packageManager": "npm@10.9.4",
   "overrides": {
-    "postcss": "$postcss"
+    "postcss": "$postcss",
+    "ws": "8.23.4"
   }
 }
