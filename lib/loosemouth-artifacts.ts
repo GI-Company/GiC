@@ -40,16 +40,62 @@ export async function listArtifacts(token: string, userId: string) {
   }
   return rows;
 }
-export async function createArtifact(token:string,userId:string,value:{conversation_id?:string|null;kind:ArtifactKind;title:string;prompt:string;content:Record<string,unknown>}) {
-  const url=new URL('/rest/v1/loosemouth_artifacts',SUPABASE_URL);
-  const rows=await checked<LooseMouthArtifact[]>(await fetch(url,{method:'POST',headers:headers(token,{'Content-Type':'application/json',Prefer:'return=representation'}),body:JSON.stringify({user_id:userId,...value})}));
-  return rows[0];
+type Draft = Pick<LooseMouthArtifact, 'title' | 'prompt' | 'content'>;
+type ExpectedSave = Draft & Pick<LooseMouthArtifact, 'user_id' | 'kind' | 'version' | 'conversation_id'> & { id?: string };
+
+// Postgres jsonb can reorder object keys. File array order still matters.
+function comparableContent(content: Draft['content']) {
+  return JSON.stringify(content, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value,
+  );
 }
-export async function updateArtifact(token:string,userId:string,id:string,value:{title?:string;prompt?:string;content?:Record<string,unknown>;version?:number}) {
-  const url=new URL('/rest/v1/loosemouth_artifacts',SUPABASE_URL); url.searchParams.set('id',`eq.${id}`); url.searchParams.set('user_id',`eq.${userId}`);
-  const rows=await checked<LooseMouthArtifact[]>(await fetch(url,{method:'PATCH',headers:headers(token,{'Content-Type':'application/json',Prefer:'return=representation'}),body:JSON.stringify({...value,updated_at:new Date().toISOString()})}));
-  return rows[0];
+
+async function confirmSave(response: Response, expected: ExpectedSave): Promise<LooseMouthArtifact> {
+  if (!response.ok) throw new Error('Save request rejected.');
+  const rows: unknown = await response.json();
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  if (!isSavedBuild(row, expected.user_id)
+    || (expected.id !== undefined && row.id !== expected.id)
+    || row.kind !== expected.kind || row.version !== expected.version
+    || row.conversation_id !== expected.conversation_id
+    || row.title !== expected.title || row.prompt !== expected.prompt
+    || comparableContent(row.content) !== comparableContent(expected.content)) {
+    throw new Error('Save could not be confirmed.');
+  }
+  // Keep the submitted key order for the editor's unsaved-change comparison.
+  return { ...row, content: expected.content };
 }
+
+export async function createArtifact(token: string, userId: string, value: Draft & { conversation_id?: string | null; kind: ArtifactKind }) {
+  const url = new URL('/rest/v1/loosemouth_artifacts', SUPABASE_URL);
+  const body = { ...value, user_id: userId, conversation_id: value.conversation_id ?? null };
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: headers(token, { 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+    body: JSON.stringify(body),
+  });
+  return confirmSave(response, { ...body, version: 1 });
+}
+
+export async function updateArtifact(token: string, userId: string, active: LooseMouthArtifact, draft: Draft) {
+  const url = new URL('/rest/v1/loosemouth_artifacts', SUPABASE_URL);
+  url.searchParams.set('id', `eq.${active.id}`);
+  url.searchParams.set('user_id', `eq.${userId}`);
+  // A newer save in another window must not be overwritten by a stale draft.
+  url.searchParams.set('version', `eq.${active.version}`);
+  const body = { ...draft, version: active.version + 1, updated_at: new Date().toISOString() };
+  const response = await fetch(url, {
+    method: 'PATCH',
+    headers: headers(token, { 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+    body: JSON.stringify(body),
+  });
+  return confirmSave(response, {
+    ...body, id: active.id, user_id: userId, kind: active.kind, conversation_id: active.conversation_id,
+  });
+}
+
 export async function deleteArtifact(token:string,userId:string,id:string) {
   const url=new URL('/rest/v1/loosemouth_artifacts',SUPABASE_URL); url.searchParams.set('id',`eq.${id}`); url.searchParams.set('user_id',`eq.${userId}`);
   await checked<void>(await fetch(url,{method:'DELETE',headers:headers(token,{Prefer:'return=minimal'})}));
