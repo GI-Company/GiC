@@ -17,7 +17,7 @@ module.exports = function load(relative, env = {}, fetch = () => { throw Error('
         if (id.startsWith('./') && !path.extname(id)) return read(path.join(path.dirname(name), id + '.ts'));
         return require(id);
       },
-      process: { env }, Request, Response, Headers, URL, AbortSignal, Buffer, fetch,
+      process: { env }, Request, Response, Headers, URL, URLSearchParams, AbortSignal, Buffer, fetch,
       crypto: webcrypto, TextEncoder, TextDecoder, ReadableStream, console,
     }, { filename: name });
     return mod.exports;
