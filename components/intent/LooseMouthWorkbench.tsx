@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import {
   createArtifact,
+  findPendingBuild,
+  type NewBuild,
   deleteArtifact,
   listArtifacts,
   updateArtifact,
@@ -261,6 +263,7 @@ export default function LooseMouthWorkbench({
   const [compiledPreview, setCompiledPreview] = useState('');
   const [includeConversation, setIncludeConversation] = useState(Boolean(conversationTurns.length));
   const conversationPreferenceTouchedRef = useRef(false);
+  const pendingCreate = useRef<NewBuild | null>(null);
   const requestInFlight = useRef(false);
   const briefRef = useRef<HTMLTextAreaElement>(null);
 
@@ -271,6 +274,7 @@ export default function LooseMouthWorkbench({
   useEffect(() => {
     setKind(initialKind);
     setPrompt(initialPrompt);
+    pendingCreate.current = null;
     setActive(null);
     setDraft(null);
     setActivity([]);
@@ -319,6 +323,7 @@ export default function LooseMouthWorkbench({
     if (!confirmed && !canReplaceDraft()) return;
     setKind(nextKind);
     setPrompt('');
+    pendingCreate.current = null;
     setActive(null);
     setDraft(null);
     setActivity([]);
@@ -332,6 +337,7 @@ export default function LooseMouthWorkbench({
 
   function openArtifact(item: LooseMouthArtifact) {
     if (!canReplaceDraft()) return;
+    pendingCreate.current = null;
     setActive(item);
     setKind(item.kind);
     setDraft(item.content);
@@ -433,16 +439,29 @@ export default function LooseMouthWorkbench({
           content: draft,
         });
       } else {
-        saved = await createArtifact(accessToken, userId, {
-          conversation_id: conversationId,
-          kind,
-          title,
-          prompt,
-          content: draft,
-        });
+        const pending = pendingCreate.current;
+        const previous = pending?.user_id === userId && pending.kind === kind
+          && pending.conversation_id === (conversationId ?? null) ? pending : null;
+        const recovered = previous && await findPendingBuild(accessToken, previous);
+        if (recovered) {
+          saved = recovered;
+        } else {
+          const build = {
+            id: previous?.id ?? crypto.randomUUID(),
+            user_id: userId, conversation_id: conversationId ?? null,
+            kind, title, prompt, content: draft,
+          };
+          pendingCreate.current = build;
+          saved = await createArtifact(accessToken, build);
+        }
+        pendingCreate.current = null;
       }
       setActive(saved);
       setItems((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
+      if (saved.prompt !== prompt || JSON.stringify(saved.content) !== JSON.stringify(draft)) {
+        setNotice('Found the earlier save. Your latest edits are still here. Save again to update that build.');
+        return;
+      }
       setNotice(`Saved “${saved.title}” · version ${saved.version}. You can reopen it from Saved builds.`);
     } catch {
       setError('Could not confirm the save. Your draft is still here. Download a copy, then check Saved builds for a newer version before trying again.');

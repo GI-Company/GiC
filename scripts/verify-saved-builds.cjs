@@ -36,6 +36,7 @@ test('failed list reads hide backend details and only retry on request', async (
 });
 
 const draft = { title: row.title, prompt: row.prompt, content: row.content };
+const build = { ...draft, id: row.id, user_id: row.user_id, conversation_id: null, kind: row.kind };
 
 test('create requires one matching receipt and never retries an ambiguous write', async () => {
   for (const payload of [[], [row, row], [null], [{}], [{ ...row, user_id: 'other' }],
@@ -43,11 +44,11 @@ test('create requires one matching receipt and never retries an ambiguous write'
     [{ ...row, content: {} }], [{ ...row, prompt: 'different' }], [{ ...row, version: 2 }]]) {
     let calls = 0;
     const api = client(async () => { calls++; return Response.json(payload); });
-    await assert.rejects(api.createArtifact('fixture', 'owner', { ...draft, kind: 'report' }), /not be confirmed/);
+    await assert.rejects(api.createArtifact('fixture', build), /not be confirmed/);
     assert.equal(calls, 1);
   }
   const api = client(async () => Response.json([row], { status: 201 }));
-  const saved = await api.createArtifact('fixture', 'owner', { ...draft, kind: 'report' });
+  const saved = await api.createArtifact('fixture', build);
   assert.equal(saved.id, row.id);
 });
 
@@ -70,11 +71,43 @@ test('update only targets the open version and rejects stale or unrelated receip
 
 test('jsonb key order does not cause unsaved changes, but file order is significant', async () => {
   const content = { files: [{ path: 'index.html', content: 'a' }, { path: 'app.js', content: 'b' }] };
-  const value = { ...draft, kind: 'applet', content };
+  const value = { ...build, kind: 'applet', content };
   const files = content.files.map(file => ({ content: file.content, path: file.path }));
   const api = client(async () => Response.json([{ ...row, kind: 'applet', content: { files } }]));
-  const saved = await api.createArtifact('fixture', 'owner', value);
+  const saved = await api.createArtifact('fixture', value);
   assert.equal(JSON.stringify(saved.content), JSON.stringify(content));
   files.reverse();
-  await assert.rejects(api.createArtifact('fixture', 'owner', value), /not be confirmed/);
+  await assert.rejects(api.createArtifact('fixture', value), /not be confirmed/);
+});
+
+test('a lost create receipt can be recovered by owner and id without another write', async () => {
+  const methods = [];
+  const api = client(async (url, options) => {
+    methods.push(options.method ?? 'GET');
+    if (options.method === 'POST') {
+      assert.deepEqual(JSON.parse(options.body), build);
+      throw new Error('connection interrupted');
+    }
+    assert.equal(url.searchParams.get('id'), 'eq.build');
+    assert.equal(url.searchParams.get('user_id'), 'eq.owner');
+    assert.equal(options.cache, 'no-store');
+    return Response.json([row]);
+  });
+  await assert.rejects(api.createArtifact('fixture', build), /connection interrupted/);
+  const recovered = await api.findPendingBuild('fixture', build);
+  assert.equal(recovered.id, row.id);
+  assert.deepEqual(methods, ['POST', 'GET']);
+});
+
+test('only a successful empty lookup permits another insert with the original id', async () => {
+  for (const payload of [null, {}, [row, row], [{ ...row, id: 'unrelated' }],
+    [{ ...row, user_id: 'other' }], [{ ...row, version: 2 }], [{ ...row, content: {} }]]) {
+    await assert.rejects(client(async () => Response.json(payload)).findPendingBuild('fixture', build));
+  }
+  for (const status of [403, 503]) {
+    await assert.rejects(client(async () => Response.json([], { status })).findPendingBuild('fixture', build));
+  }
+  assert.equal(await client(async () => Response.json([])).findPendingBuild('fixture', build), null);
+  const wrong = client(async () => Response.json([{ ...row, id: 'other' }]));
+  await assert.rejects(wrong.createArtifact('fixture', build), /not be confirmed/);
 });
