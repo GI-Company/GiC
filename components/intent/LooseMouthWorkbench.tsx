@@ -421,16 +421,16 @@ export default function LooseMouthWorkbench({
     requestInFlight.current = true;
     setBusy(true);
     setOperation('save');
+    setNotice('');
     setError('');
     try {
       const title = String(draft.title || active?.title || 'Untitled artifact').slice(0, 160);
       let saved: LooseMouthArtifact;
       if (active) {
-        saved = await updateArtifact(accessToken, userId, active.id, {
+        saved = await updateArtifact(accessToken, userId, active, {
           title,
           prompt,
           content: draft,
-          version: active.version + 1,
         });
       } else {
         saved = await createArtifact(accessToken, userId, {
@@ -444,8 +444,8 @@ export default function LooseMouthWorkbench({
       setActive(saved);
       setItems((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setNotice(`Saved “${saved.title}” · version ${saved.version}. You can reopen it from Saved builds.`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Save failed.');
+    } catch {
+      setError('Could not confirm the save. Your draft is still here. Download a copy, then check Saved builds for a newer version before trying again.');
     } finally {
       setBusy(false);
       setOperation(null);
