@@ -41,7 +41,8 @@ export async function listArtifacts(token: string, userId: string) {
   return rows;
 }
 type Draft = Pick<LooseMouthArtifact, 'title' | 'prompt' | 'content'>;
-type ExpectedSave = Draft & Pick<LooseMouthArtifact, 'user_id' | 'kind' | 'version' | 'conversation_id'> & { id?: string };
+export type NewBuild = Draft & Pick<LooseMouthArtifact, 'id' | 'user_id' | 'kind' | 'conversation_id'>;
+type ExpectedSave = NewBuild & { version: number };
 
 // Postgres jsonb can reorder object keys. File array order still matters.
 function comparableContent(content: Draft['content']) {
@@ -55,9 +56,13 @@ function comparableContent(content: Draft['content']) {
 async function confirmSave(response: Response, expected: ExpectedSave): Promise<LooseMouthArtifact> {
   if (!response.ok) throw new Error('Save request rejected.');
   const rows: unknown = await response.json();
+  return matchingSave(rows, expected);
+}
+
+function matchingSave(rows: unknown, expected: ExpectedSave): LooseMouthArtifact {
   const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
   if (!isSavedBuild(row, expected.user_id)
-    || (expected.id !== undefined && row.id !== expected.id)
+    || row.id !== expected.id
     || row.kind !== expected.kind || row.version !== expected.version
     || row.conversation_id !== expected.conversation_id
     || row.title !== expected.title || row.prompt !== expected.prompt
@@ -68,9 +73,21 @@ async function confirmSave(response: Response, expected: ExpectedSave): Promise<
   return { ...row, content: expected.content };
 }
 
-export async function createArtifact(token: string, userId: string, value: Draft & { conversation_id?: string | null; kind: ArtifactKind }) {
+// Only a confirmed absence permits another insert. A late first insert is
+// still protected by the primary key because both requests use the same id.
+export async function findPendingBuild(token: string, pending: NewBuild) {
   const url = new URL('/rest/v1/loosemouth_artifacts', SUPABASE_URL);
-  const body = { ...value, user_id: userId, conversation_id: value.conversation_id ?? null };
+  url.searchParams.set('id', `eq.${pending.id}`);
+  url.searchParams.set('user_id', `eq.${pending.user_id}`);
+  const response = await fetch(url, { headers: headers(token), cache: 'no-store' });
+  if (!response.ok) throw new Error('Could not check the earlier save.');
+  const rows: unknown = await response.json();
+  if (Array.isArray(rows) && rows.length === 0) return null;
+  return matchingSave(rows, { ...pending, version: 1 });
+}
+
+export async function createArtifact(token: string, body: NewBuild) {
+  const url = new URL('/rest/v1/loosemouth_artifacts', SUPABASE_URL);
   const response = await fetch(url, {
     method: 'POST',
     headers: headers(token, { 'Content-Type': 'application/json', Prefer: 'return=representation' }),
