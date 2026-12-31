@@ -111,3 +111,23 @@ test('only a successful empty lookup permits another insert with the original id
   const wrong = client(async () => Response.json([{ ...row, id: 'other' }]));
   await assert.rejects(wrong.createArtifact('fixture', build), /not be confirmed/);
 });
+
+test('delete is conditional on the opened version and requires one deleted-row receipt', async () => {
+  const newer = { ...row, version: 2 };
+  for (const payload of [[], [newer], [row, row], [{ ...row, id: 'other' }], [{ ...row, user_id: 'other' }]]) {
+    const api = client(async (url, options) => {
+      assert.equal(options.method, 'DELETE');
+      assert.equal(url.searchParams.get('id'), 'eq.build');
+      assert.equal(url.searchParams.get('user_id'), 'eq.owner');
+      assert.equal(url.searchParams.get('version'), 'eq.1');
+      assert.equal(options.headers.Prefer, 'return=representation');
+      return Response.json(payload);
+    });
+    await assert.rejects(api.deleteArtifact('fixture', 'owner', row), /not be confirmed|request rejected/);
+  }
+  const api = client(async () => Response.json([row]));
+  await assert.doesNotReject(api.deleteArtifact('fixture', 'owner', row));
+  for (const status of [403, 503]) {
+    await assert.rejects(client(async () => Response.json([], { status })).deleteArtifact('fixture', 'owner', row), /not be confirmed|request rejected/);
+  }
+});

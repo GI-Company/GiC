@@ -113,7 +113,19 @@ export async function updateArtifact(token: string, userId: string, active: Loos
   });
 }
 
-export async function deleteArtifact(token:string,userId:string,id:string) {
-  const url=new URL('/rest/v1/loosemouth_artifacts',SUPABASE_URL); url.searchParams.set('id',`eq.${id}`); url.searchParams.set('user_id',`eq.${userId}`);
-  await checked<void>(await fetch(url,{method:'DELETE',headers:headers(token,{Prefer:'return=minimal'})}));
+export async function deleteArtifact(token: string, userId: string, active: LooseMouthArtifact) {
+  const url = new URL('/rest/v1/loosemouth_artifacts', SUPABASE_URL);
+  url.searchParams.set('id', `eq.${active.id}`);
+  url.searchParams.set('user_id', `eq.${userId}`);
+  url.searchParams.set('version', `eq.${active.version}`);
+  const response = await fetch(url, {
+    method: 'DELETE',
+    headers: headers(token, { Prefer: 'return=representation' }),
+  });
+  if (!response.ok) throw new Error('Delete request rejected.');
+  const rows: unknown = await response.json();
+  const deleted = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  if (!isSavedBuild(deleted, userId) || deleted.id !== active.id || deleted.version !== active.version) {
+    throw new Error('Delete could not be confirmed. The saved build may have changed in another window.');
+  }
 }
