@@ -730,3 +730,70 @@ test('billing status distinguishes guest, rejected session, and verified entitle
     assert.deepEqual(calls, ['/auth/v1/user', '/rest/v1/loosemouth_billing_entitlements']);
   }
 });
+
+const mockBillingKey = 'test-only';
+async function checkoutWithLookup(lookup, credentials = { SUPABASE_SECRET_KEY: mockBillingKey }, tier = 'paid') {
+  const sessions = [];
+  const env = { ...credentials, STRIPE_SECRET_KEY: mockBillingKey, NEXT_PUBLIC_SUPABASE_URL: 'https://database.test' };
+  const { POST } = require('./load-typescript.cjs')('app/api/billing/checkout/route.ts', env, async (url, init) => {
+    const target = new URL(url);
+    if (target.pathname === '/auth/v1/user') return Response.json({ id: 'account' });
+    if (target.pathname === '/rest/v1/rpc/reserve_loosemouth_checkout') {
+      assert.equal(JSON.parse(init.body).p_user, 'account');
+      const response = await lookup();
+      if (!response.ok) return response;
+      return Response.json({ state: 'reserved', tier, session: null,
+        attempt: '00000000-0000-4000-8000-000000000000', history: await response.json() });
+    }
+    if (target.pathname === '/rest/v1/loosemouth_checkout_slots') return Response.json([{ session_id: 'cs_test' }]);
+    assert.equal(target.href, 'https://api.stripe.com/v1/checkout/sessions');
+    sessions.push(init.body);
+    return Response.json({ url: 'https://checkout.stripe.com/test', mode: 'subscription', status: 'open',
+      id: 'cs_test', client_reference_id: 'account', metadata: { tier } });
+  });
+  const { NextRequest } = require('next/server');
+  const response = await POST(new NextRequest('https://gic.test/api/billing/checkout', {
+    method: 'POST', headers: { authorization: 'Bearer test-only' }, body: JSON.stringify({ tier }),
+  }));
+  return { response, sessions };
+}
+
+test('LooseMouth checkout stops before Stripe when billing history cannot be verified', async () => {
+  for (const [lookup, credentials] of [
+    [() => new Response('private failure', { status: 503 })],
+    [() => { throw Error('private failure'); }],
+    [() => new Response('not JSON')],
+    [() => Response.json({})],
+    [() => Response.json([null])],
+    [() => Response.json([{ subscription_status: 'canceled' }])],
+    [() => Response.json([{ stripe_customer_id: null, subscription_status: 'unknown', trial_started_at: null }])],
+    [() => new Response('private failure', { status: 403 })],
+    [() => Response.json([{ stripe_customer_id: null, subscription_status: 'active ', trial_started_at: null }])],
+    [() => Response.json([{ stripe_customer_id: null, subscription_status: null, trial_started_at: 'invalid' }])],
+    [() => Response.json([]), {}],
+  ]) {
+    const { response, sessions } = await checkoutWithLookup(lookup, credentials);
+    assert.equal(sessions.length, 0);
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /^Unable to verify your subscription\. Please try again\.$/);
+  }
+});
+
+test('LooseMouth checkout respects verified subscription and trial history', async () => {
+  const first = await checkoutWithLookup(() => Response.json([]));
+  assert.equal(first.response.status, 200);
+  assert.equal(first.sessions[0].get('subscription_data[trial_period_days]'), '30');
+  const row = { stripe_customer_id: 'cus_test', trial_started_at: '2026-01-01T00:00:00Z' };
+  for (const subscription_status of ['active', 'trialing', 'canceled']) {
+    const { response, sessions } = await checkoutWithLookup(
+      () => Response.json([{ ...row, subscription_status }]), { SUPABASE_SERVICE_ROLE_KEY: mockBillingKey }, 'enhanced');
+    if (subscription_status === 'canceled') {
+      assert.equal(response.status, 200);
+      assert.equal(sessions[0].get('customer'), 'cus_test');
+      assert.equal(sessions[0].has('subscription_data[trial_period_days]'), false);
+    } else {
+      assert.equal(response.status, 409);
+      assert.equal(sessions.length, 0);
+    }
+  }
+});
