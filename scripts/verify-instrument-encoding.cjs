@@ -256,3 +256,16 @@ test('invisible format characters stay distinct in both parts of the series labe
     }
   }
 });
+
+test('series labels escape the full Unicode 17 Egyptian format range on older engines', () => {
+  const label = channel => instrumentSeriesLabel({channel, unit: 'V'});
+  for (let point = 0x13430; point <= 0x1343f; point++) {
+    const mark = String.fromCodePoint(point);
+    const displayed = label(mark);
+    assert.match(displayed, /^"\\ud80d\\udc3[0-9a-f]" · "V"$/);
+    assert.equal(JSON.parse(displayed.split(' · ')[0]), mark);
+  }
+  for (const neighbor of ['\u{1342f}', '\u{13440}']) {
+    assert.equal(label(neighbor), '"' + neighbor + '" · "V"');
+  }
+});
