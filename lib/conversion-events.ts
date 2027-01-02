@@ -12,7 +12,7 @@ type Properties = {
   access?: 'guest' | 'account';
   first_in_session?: boolean;
   status?: 'active' | 'trialing';
-  reason?: 'session_expired' | 'checkout_unavailable' | 'auth_rejected';
+  reason?: 'session_expired' | 'checkout_unavailable' | 'auth_rejected' | 'auth_timeout';
 };
 // Only these non-content fields enter analytics; no prompts, answers, credentials,
 // user IDs, email addresses, provider error strings, or checkout session IDs.

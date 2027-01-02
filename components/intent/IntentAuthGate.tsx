@@ -236,13 +236,22 @@ export default function IntentAuthGate() {
     }
   }
 
+  function selectMode(next: typeof mode) {
+    if (next !== mode) setPassword('');
+    setMode(next);
+    setError('');
+    setNotice('');
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (googlePendingRef.current) return;
+    if (busy || googlePendingRef.current) return;
     setBusy(true);
     setError('');
     setNotice('');
     trackConversion('gic_auth_submitted', { method: 'email', mode, ...(plan ? { plan } : {}) });
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20_000);
     try {
       const endpoint = mode === 'signup'
         ? `${SUPABASE_URL}/auth/v1/signup?redirect_to=${encodeURIComponent(intentRedirectUrl())}`
@@ -254,8 +263,10 @@ export default function IntentAuthGate() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ email: email.trim(), password }),
+        signal: controller.signal,
       });
       const data = await response.json() as AuthSession & { message?: string; error_description?: string; msg?: string };
+      window.clearTimeout(timer);
       if (!response.ok) throw new Error(data.message || data.error_description || data.msg || 'Authentication failed.');
 
       if (data.access_token && data.refresh_token) {
@@ -274,9 +285,16 @@ export default function IntentAuthGate() {
       }
       throw new Error('No session was returned.');
     } catch (cause) {
-      trackConversion('gic_auth_failed', { method: 'email', mode, reason: 'auth_rejected' });
-      setError(cause instanceof Error ? cause.message : 'Authentication failed.');
+      trackConversion('gic_auth_failed', { method: 'email', mode, reason: controller.signal.aborted ? 'auth_timeout' : 'auth_rejected' });
+      if (controller.signal.aborted) {
+        setError(mode === 'signup'
+          ? 'The request timed out. Check your email for a confirmation before trying again.'
+          : 'Sign-in timed out. Please try again.');
+      } else {
+        setError(cause instanceof Error ? cause.message : 'Authentication failed.');
+      }
     } finally {
+      window.clearTimeout(timer);
       setBusy(false);
     }
   }
@@ -387,8 +405,8 @@ export default function IntentAuthGate() {
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl sm:p-8">
           <div className="flex rounded-lg bg-slate-100 p-1">
-            <button type="button" onClick={() => { setMode('signin'); setError(''); setNotice(''); }} className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${mode === 'signin' ? 'bg-white text-slate-950' : 'text-slate-600'}`}>Sign in</button>
-            <button type="button" onClick={() => { setMode('signup'); setError(''); setNotice(''); }} className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${mode === 'signup' ? 'bg-white text-slate-950' : 'text-slate-600'}`}>Create account</button>
+            <button type="button" disabled={busy || googlePending} aria-pressed={mode === 'signin'} onClick={() => selectMode('signin')} className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${mode === 'signin' ? 'bg-white text-slate-950' : 'text-slate-600'}`}>Sign in</button>
+            <button type="button" disabled={busy || googlePending} aria-pressed={mode === 'signup'} onClick={() => selectMode('signup')} className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${mode === 'signup' ? 'bg-white text-slate-950' : 'text-slate-600'}`}>Create account</button>
           </div>
 
           <button
@@ -410,11 +428,11 @@ export default function IntentAuthGate() {
           <form onSubmit={submit} className="space-y-4">
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Email</span>
-              <input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
+              <input type="email" disabled={busy || googlePending} required autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setNotice(''); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Password</span>
-              <input type="password" required minLength={8} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
+              <input type="password" disabled={busy || googlePending} required minLength={8} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
             </label>
             <button disabled={busy || googlePending} type="submit" className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
               {busy ? 'Working…' : mode === 'signup' ? 'Create account' : 'Sign in'}
