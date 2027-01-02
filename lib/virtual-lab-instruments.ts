@@ -193,11 +193,15 @@ function groupReadings(rows: Reading[]) {
  return groups;
 }
 
-// Native option names collapse whitespace. Escape ambiguous spacing and
-// direction controls in the display only, after JSON has escaped literal backslashes.
+// Quote before escaping so a literal backslash stays distinct from an escape.
+// Native option names can collapse whitespace or hide Unicode format marks.
 function quoteLabel(label: string) {
- return JSON.stringify(label).replace(/ {2,}|[^\S ]|[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-  run => ('\\u' + run.charCodeAt(0).toString(16).padStart(4, '0')).repeat(run.length));
+ const ambiguous = / {2,}|[^\S ]|[\u0085\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+ return JSON.stringify(label).replace(ambiguous, run => {
+  if (run[0] === ' ') return '\\u0020'.repeat(run.length);
+  // JSON escapes use UTF-16 code units, including both halves of a supplementary mark.
+  return run.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+ });
 }
 
 export function instrumentSeriesLabel({channel, unit}: Reading) {

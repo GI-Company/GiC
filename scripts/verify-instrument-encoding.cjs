@@ -243,3 +243,16 @@ test('display labels distinguish separators, line breaks, quotes and collapsed s
   assert.equal(labels[7], '"X\\"Y" · "µV"');
   assert.deepEqual(Array.from(readings, r => [r.channel, r.unit]), pairs);
 });
+
+test('invisible format characters stay distinct in both parts of the series label', () => {
+  for (const mark of ['\u061c', '\u2060', '\u200c', '\u200d', '\u00ad', '\u034f', '\u{e0061}']) {
+    const annotated = 'A' + mark + 'B';
+    for (const field of ['channel', 'unit']) {
+      const fields = {channel: 'AB', unit: 'AB', [field]: annotated};
+      const label = instrumentSeriesLabel(fields);
+      assert.ok(!label.includes(mark), 'invisible character must be escaped');
+      assert.notEqual(label, '"AB" · "AB"');
+      assert.deepEqual(label.split(' · ').map(part => JSON.parse(part)), [fields.channel, fields.unit]);
+    }
+  }
+});
