@@ -7,7 +7,7 @@ import { labSettingsHash, parseLabSettings, takeLabSettings, type SharedLabSetti
 import { Activity, Atom, Database, Download, FlaskConical, Microscope, ShieldCheck, Sparkles } from 'lucide-react';
 import VirtualLabWorkbench from './VirtualLabWorkbench';
 import { calculateIsotopeEnvelope, type MassSpectrum } from '@/lib/virtual-lab-mass-spec';
-import { formatInstrumentNumber, parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentPlotSamples, instrumentHorizontalAxis, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
+import { formatInstrumentNumber, parseInstrumentBytes, instrumentStatistics, instrumentSeries, instrumentSeriesLabel, instrumentPlotSamples, instrumentHorizontalAxis, instrumentAxisFraction, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 
 const MultiScaleWorld=dynamic(()=>import('./MultiScaleWorld'),{ssr:false,loading:()=> <div className="rounded-xl bg-slate-100 p-8 text-sm">Initializing world navigator…</div>});
 const RhodopsinWorkbench=dynamic(()=>import('./RhodopsinWorkbench'));
@@ -47,7 +47,7 @@ function IsotopePlot({spectrum}:{spectrum:MassSpectrum}){
  </figure>;
 }
 function ImportedSignal({entries}:{entries:Reading[]}){
- const {channel, unit}=entries[0];
+ const seriesLabel=instrumentSeriesLabel(entries[0]);
  const {coordinate, missing}=instrumentHorizontalAxis(entries);
  const axisLabel=missing ? 'sample index' : 'time';
  const coordinates=entries.map(coordinate);
@@ -55,7 +55,7 @@ function ImportedSignal({entries}:{entries:Reading[]}){
  const minY=Math.min(...entries.map(x=>x.value)),maxY=Math.max(...entries.map(x=>x.value));
  const pts=instrumentPlotSamples(entries);
  const points=pts.map(r=>String(50+instrumentAxisFraction(coordinate(r),minX,maxX)*690)+','+String(229-instrumentAxisFraction(r.value,minY,maxY)*195)).join(' ');
- return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported numeric channel '+channel+', unit '+unit+', '+axisLabel+' '+formatInstrumentNumber(minX)+' to '+formatInstrumentNumber(maxX)+', values '+formatInstrumentNumber(minY)+' to '+formatInstrumentNumber(maxY)}>
+ return <figure className="rounded-xl bg-slate-950 p-3"><svg viewBox="0 0 790 265" className="w-full" role="img" aria-label={'Imported series '+seriesLabel+', '+axisLabel+' '+formatInstrumentNumber(minX)+' to '+formatInstrumentNumber(maxX)+', values '+formatInstrumentNumber(minY)+' to '+formatInstrumentNumber(maxY)}>
   <line x1="50" x2="740" y1="230" y2="230" stroke="#94a3b8"/><line x1="50" x2="50" y1="25" y2="230" stroke="#94a3b8"/>
   {minX===maxX && minY===maxY ? <circle cx="50" cy="229" r="4" fill="#4ade80"/> :
    <polyline points={points} fill="none" stroke="#4ade80" strokeWidth="2"/>}
@@ -65,7 +65,7 @@ function ImportedSignal({entries}:{entries:Reading[]}){
   {missing > 0 && <span className="mb-1 block text-amber-200">
    {missing === entries.length ? 'No timestamps supplied.' : `${missing} of ${entries.length} timestamps missing.`} The horizontal axis shows sample order across all accepted readings, starting at zero. Gaps between samples do not indicate elapsed time.
   </span>}
-  {channel} · {unit} · source UNKNOWN · not authenticated hardware telemetry.{pts.length < entries.length && <> Showing {pts.length} of {entries.length} readings, including endpoints and local minima and maxima. Statistics use all readings in this series.</>}</figcaption></figure>;
+  {seriesLabel} · source UNKNOWN · not authenticated hardware telemetry.{pts.length < entries.length && <> Showing {pts.length} of {entries.length} readings, including endpoints and local minima and maxima. Statistics use all readings in this series.</>}</figcaption></figure>;
 }
 export default function ScientificCockpit({accessToken, activeTab, embedded=false, onTabChange}:{
  accessToken:string; activeTab?:CockpitTab; embedded?:boolean; onTabChange?:(tab:CockpitTab)=>void;
@@ -237,7 +237,7 @@ export default function ScientificCockpit({accessToken, activeTab, embedded=fals
       {instrument.rejected > instrument.rejectionExamples.length && <p className="mt-2">Showing the first {instrument.rejectionExamples.length} of {instrument.rejected} rejected records.</p>}
      </details>}
      <p className="break-all rounded-lg bg-slate-50 p-3 font-mono text-xs">SHA-256: {fileHash}</p><p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>UNKNOWN provenance:</strong> Fingerprints only verify identical file bytes. This is not verified physical measurement or a live Sensor Node connection.</p>
-     <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full max-w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{first.channel} · {first.unit}</option>)}</select></label>
+     <label className="block text-sm font-semibold">Inspect channel and unit<select value={seriesIndex} onChange={e=>setSeriesIndex(Number(e.target.value))} className="mt-2 block w-full max-w-full rounded-lg border border-slate-300 p-3">{series.map(([first],index)=><option key={index} value={index}>{instrumentSeriesLabel(first)}</option>)}</select></label>
      {stats&&<dl aria-label="Series statistics" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
       {Object.entries(stats).map(([key,val])=>(
        <div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3">

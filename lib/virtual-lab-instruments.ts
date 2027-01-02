@@ -193,6 +193,17 @@ function groupReadings(rows: Reading[]) {
  return groups;
 }
 
+// Native option names collapse whitespace. Escape ambiguous spacing and
+// direction controls in the display only, after JSON has escaped literal backslashes.
+function quoteLabel(label: string) {
+ return JSON.stringify(label).replace(/ {2,}|[^\S ]|[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+  run => ('\\u' + run.charCodeAt(0).toString(16).padStart(4, '0')).repeat(run.length));
+}
+
+export function instrumentSeriesLabel({channel, unit}: Reading) {
+ return quoteLabel(channel) + ' · ' + quoteLabel(unit);
+}
+
 export function instrumentSeries(rows: Reading[]) {
  return Array.from(groupReadings(rows).values());
 }
