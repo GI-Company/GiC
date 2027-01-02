@@ -12,7 +12,7 @@ const env = {
 };
 const grant = {
   user_id: id, tier: 'enhanced', subscription_status: 'active',
-  stripe_subscription_id: null, current_period_end: null,
+  stripe_customer_id: null, stripe_subscription_id: null, current_period_end: null,
   cancel_at_period_end: false, updated_at: new Date().toISOString(),
 };
 
@@ -25,23 +25,44 @@ function fixture(lab, current, overrides = []) {
   };
   const session = { mode: 'subscription', status: 'complete', client_reference_id: id,
     customer: subscription.customer, metadata, subscription: subscription.id };
-  const writes = [], receipts = [];
+  const writes = [], receipts = [], overlaps = [];
+  function scripted(options) {
+    const [method, response] = overrides.shift();
+    assert.equal(options.method, method);
+    return response;
+  }
   const network = async (input, options) => {
     const url = new URL(input);
     if (url.pathname === '/auth/v1/user') return Response.json({ id });
     if (url.pathname.startsWith('/v1/checkout/sessions/')) return Response.json(session);
     if (url.pathname === '/v1/subscriptions/sub_old') return Response.json(subscription);
     if (url.pathname.endsWith('_stripe_events')) {
-      if (options.method === 'POST') receipts.push(JSON.parse(options.body));
+      if (options.method === 'POST') {
+        const data = JSON.parse(options.body);
+        if (data.event_type === 'gic.complimentary_subscription_overlap') {
+          assert.equal(options.headers.Prefer, 'resolution=ignore-duplicates,return=minimal');
+          overlaps.push(data.stripe_event_id);
+          if (overrides.length) return scripted(options);
+        } else receipts.push(data);
+      }
       return Response.json([]);
     }
     assert.equal(url.pathname, '/rest/v1/' + (lab ? 'virtual_lab' : 'loosemouth') + '_billing_entitlements');
-    if (overrides.length) return overrides.shift();
     if (!options.method || options.method === 'GET') {
       assert.equal(url.searchParams.get('user_id'), 'eq.' + id);
+      if (overrides.length) return scripted(options);
       return Response.json(current ? [current] : []);
     }
+    if (options.method === 'POST') assert.equal(options.headers.Prefer, undefined);
     writes.push({ method: options.method, params: url.searchParams, data: JSON.parse(options.body) });
+    if (options.method === 'PATCH') {
+      assert.equal(options.headers.Prefer, 'return=representation');
+      assert.equal(url.searchParams.get('select'), 'user_id');
+      for (const [key, value] of Object.entries(current)) {
+        assert.equal(url.searchParams.get(key), value === null ? 'is.null' : 'eq.' + value, key);
+      }
+    }
+    if (overrides.length) return scripted(options);
     return Response.json([{user_id: id}]);
   };
   async function webhook(type = 'customer.subscription.deleted') {
@@ -55,7 +76,7 @@ function fixture(lab, current, overrides = []) {
       method: 'POST', body, headers: {'stripe-signature': 't=' + t + ',v1=' + signature},
     }));
   }
-  return {webhook, network, writes, receipts, subscription};
+  return {webhook, network, writes, receipts, overlaps, subscription};
 }
 
 for (const lab of [false, true]) {
@@ -63,9 +84,27 @@ for (const lab of [false, true]) {
   test(tier + ' complimentary access survives canceled and completed Stripe events', async () => {
     const f = fixture(lab, {...grant, tier});
     assert.equal((await f.webhook()).status, 200);
+    assert.equal(f.writes.length, 0);
+    assert.equal(f.overlaps.length, 0);
     f.subscription.status = 'active';
     assert.equal((await f.webhook('checkout.session.completed')).status, 200);
     assert.equal(f.receipts.length, 2);
+    assert.deepEqual(f.overlaps, ['grant_overlap:sub_old']);
+    assert.deepEqual(f.writes.map(w => [w.method, w.data]), [['PATCH', {stripe_customer_id: 'cus_old'}]]);
+  });
+  test(tier + ' trial on the linked customer needs no grant update', async () => {
+    const f = fixture(lab, {...grant, tier, stripe_customer_id: 'cus_old'});
+    f.subscription.status = 'trialing';
+    assert.equal((await f.webhook('customer.subscription.updated')).status, 200);
+    assert.deepEqual(f.overlaps, ['grant_overlap:sub_old']);
+    assert.equal(f.writes.length, 0);
+  });
+  test(tier + ' conflicting billing customer cannot replace the portal link', async () => {
+    const f = fixture(lab, {...grant, tier, stripe_customer_id: 'cus_other'});
+    f.subscription.status = 'active';
+    if (lab) assert.equal((await f.webhook('checkout.session.completed')).status, 500);
+    else await assert.rejects(f.webhook('checkout.session.completed'), /customer/i);
+    assert.equal(f.receipts.length, 0);
     assert.equal(f.writes.length, 0);
   });
   test(tier + ' Stripe-backed access still ends on cancellation', async () => {
@@ -75,7 +114,7 @@ for (const lab of [false, true]) {
     assert.equal(f.writes[0].method, 'PATCH');
     assert.equal(f.writes[0].params.get('user_id'), 'eq.' + id);
     assert.equal(f.writes[0].params.get('updated_at'), 'eq.' + grant.updated_at);
-    assert.equal(f.writes[0].params.get('stripe_subscription_id'), 'not.is.null');
+    assert.equal(f.writes[0].params.get('stripe_subscription_id'), 'eq.sub_old');
     assert.equal(f.writes[0].data.tier, lab ? 'inactive' : 'free');
     assert.equal(f.receipts.length, 1);
   });
@@ -89,32 +128,44 @@ test('checkout activation cannot replace complimentary Enhanced access', async (
     headers: {authorization: 'Bearer fixture'}, body: JSON.stringify({session_id:'cs_test_abcdefghijkl'})}));
   assert.equal(res.status, 200);
   assert.equal((await res.json()).tier, 'enhanced');
-  assert.equal(f.writes.length, 0);
+  assert.deepEqual(f.overlaps, ['grant_overlap:sub_old']);
+  assert.deepEqual(f.writes.map(w => w.data), [{stripe_customer_id: 'cus_old'}]);
 });
 
 test('a grant created during the first Stripe insert wins the conflict', async () => {
-  const responses = [Response.json([]), new Response(null, {status: 409}), Response.json([grant])];
-  const {syncStripeEntitlement} = load('lib/stripe-entitlement-sync.ts', env, async (_, options) => {
-    assert.notEqual(options.headers.Prefer, 'resolution=merge-duplicates,return=minimal');
-    return responses.shift();
-  });
-  const result = await syncStripeEntitlement('loosemouth', env.SUPABASE_SECRET_KEY,
-    {user_id: id, stripe_subscription_id: 'sub_old'});
-  assert.equal(result, 'complimentary');
+  const responses = [
+    ['GET', Response.json([])], ['POST', new Response(null, {status: 409})], ['GET', Response.json([grant])],
+  ];
+  const f = fixture(false, grant, responses);
+  assert.equal((await f.webhook()).status, 200);
   assert.equal(responses.length, 0);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].data.stripe_subscription_id, 'sub_old');
 });
 
 test('no receipt on failed lookup or a lost conditional write', async () => {
+  const paid = {...grant, stripe_subscription_id: 'sub_old'};
   for (const replies of [
-    [new Response(null, {status: 503})],
-    [Response.json([{}])],
-    [Response.json([{...grant, stripe_subscription_id: 'sub_old'}]), Response.json([])],
+    [['GET', new Response(null, {status: 503})]],
+    [['GET', Response.json([{}])]],
+    [['GET', Response.json([paid])], ['PATCH', Response.json([])]],
   ]) {
-    const f = fixture(false, grant, replies);
+    const f = fixture(false, paid, replies);
     await assert.rejects(f.webhook(), /entitlement/i);
+    if (f.writes.length) assert.equal(f.writes[0].data.tier, 'free');
     assert.equal(f.receipts.length, 0);
     assert.equal(replies.length, 0);
   }
+});
+
+test('failed overlap recording prevents webhook completion', async () => {
+  const linked = {...grant, stripe_customer_id: 'cus_old'};
+  const replies = [['GET', Response.json([linked])], ['POST', new Response(null, {status: 503})]];
+  const f = fixture(false, linked, replies);
+  f.subscription.status = 'active';
+  await assert.rejects(f.webhook('customer.subscription.updated'), /overlap/i);
+  assert.equal(f.receipts.length, 0);
+  assert.equal(replies.length, 0);
 });
 
 test('a delayed Virtual Lab event cannot replace a different active subscription', async () => {
