@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseInstrumentBytes, instrumentSeries, matchedInstrumentSeries, recordedTimeRange } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
+const { parseInstrumentBytes, instrumentSeries, instrumentSeriesLabel, matchedInstrumentSeries, recordedTimeRange } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
 
 for (const [filename, source] of [
   ['units.csv', 'value,unit\n1,µC\n99,°C'],
@@ -227,4 +227,19 @@ test('recorded time bounds ignore absent times, sample indices and source order'
   assert.deepEqual({...recordedTimeRange(rows)}, {min: -1, max: 4, timed: 5});
   assert.equal(recordedTimeRange([rows[1]]), null);
   assert.deepEqual({...recordedTimeRange([rows[3]])}, {min: 0, max: 0, timed: 1});
+});
+
+test('display labels distinguish separators, line breaks, quotes and collapsed spaces', () => {
+  const pairs = [
+    ['X · Y', 'V'], ['X', 'Y · V'], ['X\nY', 'V'], ['X\\nY', 'V'],
+    ['X Y', 'V'], ['X  Y', 'V'], ['X\\u0020\\u0020Y', 'V'], ['X"Y', 'µV'],
+    ['X\u00a0Y', 'V'], ['X\u2028Y', 'V'], ['X\u200bY', 'V'], ['XY', 'V'],
+  ];
+  const source = pairs.map(([channel, unit]) => JSON.stringify({channel, unit, value: 1})).join('\n');
+  const {readings} = parseInstrumentBytes(Buffer.from(source), 'labels.jsonl');
+  const labels = Array.from(readings, instrumentSeriesLabel);
+  assert.equal(new Set(labels.map(label => label.replace(/\u200b/g, '').replace(/\s+/g, ' '))).size, pairs.length);
+  assert.equal(labels[0], '"X · Y" · "V"');
+  assert.equal(labels[7], '"X\\"Y" · "µV"');
+  assert.deepEqual(Array.from(readings, r => [r.channel, r.unit]), pairs);
 });

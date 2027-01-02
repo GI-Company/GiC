@@ -92,6 +92,19 @@ def check(browser):
     upload.set_input_files(dict(name='clean.csv', mimeType='text/csv', buffer=b'value\n1'))
     expect(page.get_by_text('clean.csv', exact=True)).to_be_visible()
     expect(summary).to_have_count(0)
+    # A delimiter in either field must not make different series look identical.
+    upload.set_input_files(dict(name='labels.csv', mimeType='text/csv', buffer=(
+        'channel,unit,value\nX · Y,V,1\nX,Y · V,9\n"X\nY",V,12\nX Y,V,14'
+    ).encode()))
+    options = selector.get_by_role('option')
+    expect(options).to_have_count(4)
+    labels = ['"X · Y" · "V"', '"X" · "Y · V"', r'"X\nY" · "V"', '"X Y" · "V"']
+    for index, (label, value) in enumerate(zip(labels, ['1', '9', '12', '14'])):
+        expect(options.nth(index)).to_have_accessible_name(label, timeout=3000)
+        selector.select_option(label=label)
+        expect(page.locator('figure figcaption').filter(has_text='source UNKNOWN')).to_contain_text(label)
+        expect(page.get_by_role('img', name='Imported series ' + label)).to_be_visible()
+        expect(stats.locator('dd')).to_have_text(['1', value, value, value, '0'])
     page.get_by_role('button', name='Back to overview').press('Enter')
     expect(page.get_by_role('heading', name='Research overview')).to_be_focused()
 
