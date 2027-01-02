@@ -428,7 +428,7 @@ export default function IntentAuthGate() {
           <form onSubmit={submit} className="space-y-4">
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Email</span>
-              <input type="email" disabled={busy || googlePending} required autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setNotice(''); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
+              <input type="email" disabled={busy || googlePending} required autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setNotice(''); setError(''); }} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-slate-950 outline-none focus:border-blue-500" />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Password</span>
