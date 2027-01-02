@@ -59,10 +59,12 @@ def check(browser, compare=False, paired=False):
                 readings = data['dataset']['readings']
                 for (channel, unit), value in zip([('X · Y', 'V'), ('X', 'Y · V')], values):
                     readings.append(dict(index=len(readings), channel=channel, unit=unit, time=None, value=value))
+                readings.append(dict(index=len(readings), channel='default', unit='V', time=None, value=99))
                 body = json.dumps(data)
                 return dict(body=body, sha256=hashlib.sha256(body.encode()).hexdigest())
 
             comparison = json.loads(rows[1]['body'])
+            comparison['dataset']['labelEncoding'] = 'empty-for-missing'
             comparison['dataset']['readings'][1]['time'] = 0
             rows[1].update(add_pairs(comparison, [20, 30]))
             data['dataset']['readings'] = [
@@ -105,6 +107,11 @@ def check(browser, compare=False, paired=False):
         expect(page.get_by_text('These two entries have identical recorded payloads.')).to_be_visible()
         coverage = page.get_by_role('region', name='Attached readings')
         if paired:
+            saved = page.get_by_role('combobox', name='Saved readings')
+            saved.first.press('End')
+            saved.last.press('End')
+            expect(page.get_by_text('This older snapshot may combine', exact=False)).to_have_count(1)
+            expect(coverage).to_contain_text('Comparison skips older series')
             match = coverage.get_by_role('combobox', name='Compare channel and unit')
             expect(match.locator('option')).to_have_text([
                 '"Y" · "V"', '"X" · "V"', '"X · Y" · "V"', '"X" · "Y · V"'

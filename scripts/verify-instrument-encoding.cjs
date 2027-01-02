@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseInstrumentBytes, instrumentSeries, instrumentSeriesLabel, matchedInstrumentSeries, recordedTimeRange } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
+const { parseInstrumentBytes, instrumentSeries, instrumentSeriesLabel, instrumentStatistics, matchedInstrumentSeries, recordedTimeRange } = require('./load-typescript.cjs')('lib/virtual-lab-instruments.ts');
 
 for (const [filename, source] of [
   ['units.csv', 'value,unit\n1,µC\n99,°C'],
@@ -267,5 +267,25 @@ test('series labels escape the full Unicode 17 Egyptian format range on older en
   }
   for (const neighbor of ['\u{1342f}', '\u{13440}']) {
     assert.equal(label(neighbor), '"' + neighbor + '" · "V"');
+  }
+});
+
+test('absent labels never pool or match with literal fallback names', () => {
+  const csv = 'channel,unit,value\n,,1\ndefault,unspecified,99\ndefault,,2\n,unspecified,3\n , ,5';
+  const jsonl = [
+    {value:1}, {sensor:'default', units:'unspecified', value:99},
+    {channel:'default', value:2}, {unit:'unspecified', value:3}, {channel:null, units:' ', value:5},
+  ].map(row => JSON.stringify(row)).join('\n');
+  for (const [file, text] of [['lab.csv',csv], ['lab.jsonl',jsonl]]) {
+    const {readings} = parseInstrumentBytes(Buffer.from(text), file);
+    const groups = instrumentSeries(readings);
+    assert.deepEqual(Array.from(groups, g => instrumentStatistics(g).mean), [3,99,2,3]);
+    assert.deepEqual(Array.from(groups, ([r]) => instrumentSeriesLabel(r)), [
+      'No channel · No unit', '"default" · "unspecified"', '"default" · No unit', 'No channel · "unspecified"',
+    ]);
+    assert.throws(() => instrumentStatistics(readings), /single channel/);
+    assert.equal(matchedInstrumentSeries([readings[0]], readings.slice(1,4)).length, 0);
+    assert.equal(matchedInstrumentSeries([readings[0]], [readings[4]]).length, 1);
+    assert.notEqual(instrumentSeriesLabel(readings[0]), instrumentSeriesLabel({channel:'No channel', unit:'No unit'}));
   }
 });

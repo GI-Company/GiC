@@ -6,7 +6,19 @@ export type NotebookEntry = {
   id: string; kind: string; state: 'SIMULATED' | 'UNKNOWN' | 'INFERRED';
   summary: string; time: string; payload: unknown;
 };
-export type Dataset = { sourceHash: string; readings: Reading[]; rejected: number };
+export type Dataset = { sourceHash: string; readings: Reading[]; rejected: number; labelEncoding?: 'empty-for-missing' };
+
+// Earlier imports saved placeholders indistinguishably from literal labels.
+// Keep the original bytes and statistics available without inferring a match.
+export function ambiguousLabels(dataset: Dataset, row: Reading) {
+  return dataset.labelEncoding === undefined && (row.channel === 'default' || row.unit === 'unspecified');
+}
+
+export function comparableReadings(dataset: Dataset) {
+  if (dataset.labelEncoding !== undefined) return dataset.readings;
+  return dataset.readings.filter(row => !ambiguousLabels(dataset, row));
+}
+
 export type SnapshotMeta = { id: string; title: string; project: string; created_at: string; slot: number; sha256: string };
 export type Snapshot = SnapshotMeta & { body: string; events: NotebookEntry[]; dataset?: Dataset; omitted?: number };
 export const snapshotEntryLimit = 200;
@@ -40,6 +52,7 @@ function checkContents(data: { format: string; events: NotebookEntry[]; dataset?
       && ['SIMULATED','UNKNOWN','INFERRED'].includes(e.state))) throw new Error(invalid);
   const d = data.dataset;
   if (d !== undefined && (!d || !matchesImport(data.events, d.sourceHash) || !Array.isArray(d.readings)
+    || (d.labelEncoding !== undefined && d.labelEncoding !== 'empty-for-missing')
     || !d.readings.length || d.readings.length > 12000 || !Number.isInteger(d.rejected) || d.rejected < 0
     || !d.readings.every((r,i) => r?.index === i && (r.time === null || Number.isFinite(r.time)) && Number.isFinite(r.value)
       && typeof r.channel === 'string' && typeof r.unit === 'string'))) throw new Error(invalid);

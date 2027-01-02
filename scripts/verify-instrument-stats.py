@@ -105,6 +105,14 @@ def check(browser):
         expect(page.locator('figure figcaption').filter(has_text='source UNKNOWN')).to_contain_text(label)
         expect(page.get_by_role('img', name='Imported series ' + label)).to_be_visible()
         expect(stats.locator('dd')).to_have_text(['1', value, value, value, '0'])
+    upload.set_input_files(dict(name='missing.csv', mimeType='text/csv',
+                                buffer=b'channel,unit,value\n,,1\ndefault,unspecified,99'))
+    expect(options).to_have_count(2)
+    expect(options.first).to_have_accessible_name('No channel · No unit')
+    expect(options.last).to_have_accessible_name('"default" · "unspecified"')
+    expect(stats.locator('dd')).to_have_text(['1', '1', '1', '1', '0'])
+    selector.press('ArrowDown')
+    expect(stats.locator('dd')).to_have_text(['1', '99', '99', '99', '0'])
     page.get_by_role('button', name='Back to overview').press('Enter')
     expect(page.get_by_role('heading', name='Research overview')).to_be_focused()
 

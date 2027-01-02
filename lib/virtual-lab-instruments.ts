@@ -170,7 +170,8 @@ export function parseInstrumentText(text:string,filename:string):InstrumentImpor
    // Only absent times may fall back to the accepted reading index.
    const parsedTime=numeric(row,timeKeys);
    if(parsedTime===null && row[timeKeys[0]]!==undefined){invalidTime=true;reject('Supply a numeric time within range or leave it blank.'); continue;}
-   readings.push({time:parsedTime,value,index:readings.length,channel:String(row.channel??'default'),unit:String(row.unit??'unspecified')});
+   // normalizeReading treats blank labels as missing, so '' cannot collide with supplied text.
+   readings.push({time:parsedTime,value,index:readings.length,channel:String(row.channel??''),unit:String(row.unit??'')});
   } catch {
    reject(csv ? 'Match the CSV header column count.' : 'Check JSON syntax.');
   }
@@ -214,7 +215,7 @@ function quoteLabel(label: string) {
 }
 
 export function instrumentSeriesLabel({channel, unit}: Reading) {
- return quoteLabel(channel) + ' · ' + quoteLabel(unit);
+ return (channel ? quoteLabel(channel) : 'No channel') + ' · ' + (unit ? quoteLabel(unit) : 'No unit');
 }
 
 export function instrumentSeries(rows: Reading[]) {
