@@ -1,3 +1,4 @@
+import { syncStripeEntitlement } from '@/lib/stripe-entitlement-sync';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { SUPABASE_URL } from '@/lib/supabase-public';
@@ -57,19 +58,15 @@ export async function POST(req:NextRequest) {
       if(userId&&/^[a-f0-9-]{36}$/i.test(userId)&&(plan==='researcher'||plan==='laboratory')&&
          sub.items?.data?.[0]?.price?.id===VLAB_PLANS[plan].priceId&&sub.items.data.length===1&&typeof sub.customer==='string'&&
          (!grantsAccess||isMonthlyLicensed(sub.items.data[0].price.recurring))){
-        const current=await rest('/rest/v1/virtual_lab_billing_entitlements',{select:'stripe_subscription_id,subscription_status',user_id:'eq.'+userId,limit:'1'}) as Array<{stripe_subscription_id?:string;subscription_status?:string}>;
-        // Never let a delayed event from a different subscription overwrite the current entitlement.
-        if(!current[0]?.stripe_subscription_id||current[0].stripe_subscription_id===sub.id||!['active','trialing'].includes(current[0].subscription_status||'')){
-          const tier=grantsAccess?plan:'inactive';
-          const periodEnd=sub.items.data[0].current_period_end;
-          await rest('/rest/v1/virtual_lab_billing_entitlements',{on_conflict:'user_id'},'POST',{
-            user_id:userId,tier,subscription_status:sub.status,stripe_customer_id:sub.customer,stripe_subscription_id:sub.id,
-            current_period_end:periodEnd?new Date(periodEnd*1000).toISOString():null,
-            ...(sub.trial_start?{trial_started_at:new Date(sub.trial_start*1000).toISOString()}:{}),
-            trial_end:sub.trial_end?new Date(sub.trial_end*1000).toISOString():null,
-            cancel_at_period_end:Boolean(sub.cancel_at_period_end),updated_at:new Date().toISOString(),
-          });
-        }
+        const tier=grantsAccess?plan:'inactive';
+        const periodEnd=sub.items.data[0].current_period_end;
+        await syncStripeEntitlement('virtual_lab', secretKey(), {
+          user_id:userId,tier,subscription_status:sub.status,stripe_customer_id:sub.customer,stripe_subscription_id:sub.id,
+          current_period_end:periodEnd?new Date(periodEnd*1000).toISOString():null,
+          ...(sub.trial_start?{trial_started_at:new Date(sub.trial_start*1000).toISOString()}:{}),
+          trial_end:sub.trial_end?new Date(sub.trial_end*1000).toISOString():null,
+          cancel_at_period_end:Boolean(sub.cancel_at_period_end),updated_at:new Date().toISOString(),
+        });
       }
     }
     await rest('/rest/v1/virtual_lab_stripe_events',{on_conflict:'stripe_event_id'},'POST',{stripe_event_id:event.id,event_type:event.type});

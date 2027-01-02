@@ -1,3 +1,4 @@
+import { syncStripeEntitlement } from '@/lib/stripe-entitlement-sync';
 import { NextRequest, NextResponse } from 'next/server';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase-public';
 
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
     const itemPrices = (subscription.items?.data || []).map((item) => item.price?.id);
     const tier = itemPrices.includes(PRICE_IDS.enhanced) ? 'enhanced'
       : itemPrices.includes(PRICE_IDS.paid) ? 'paid' : null;
-    if (!tier || subscription.metadata?.user_id !== user.id || subscription.metadata?.tier !== tier
+    if (!tier || subscription.id !== session.subscription || subscription.metadata?.user_id !== user.id || subscription.metadata?.tier !== tier
       || session.metadata?.tier !== tier || subscription.customer !== session.customer
       || !['active', 'trialing'].includes(subscription.status)) {
       return NextResponse.json({ error: 'Subscription could not be verified for this account.' }, { status: 409 });
@@ -90,20 +91,12 @@ export async function POST(req: NextRequest) {
       cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
       updated_at: new Date().toISOString(),
     };
-    const endpoint = new URL('/rest/v1/loosemouth_billing_entitlements', SUPABASE_URL);
-    endpoint.searchParams.set('on_conflict', 'user_id');
-    const save = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        apikey: supabaseKey,
-        Authorization: 'Bearer ' + supabaseKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: JSON.stringify(entitlement),
-      cache: 'no-store',
-    });
-    if (!save.ok) throw new Error('Subscription confirmed, but workspace access could not be saved.');
+    const outcome = await syncStripeEntitlement('loosemouth', supabaseKey, entitlement);
+    if (outcome === 'complimentary') {
+      return NextResponse.json({ tier: 'enhanced', status: 'active', trial_end: null }, {
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
     return NextResponse.json({ tier, status: subscription.status, trial_end: entitlement.trial_end }, {
       headers: { 'Cache-Control': 'no-store' },
     });

@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "clean": "next clean",
-    "test:conversion": "node --test scripts/verify-conversion.cjs",
+    "test:conversion": "node --test scripts/verify-conversion.cjs scripts/verify-complimentary.cjs",
     "test:agents": "node --test scripts/verify-agents.cjs scripts/verify-instrument-encoding.cjs",
     "test:groq": "node --test scripts/verify-groq-provider.cjs",
     "test:intent-router": "node --test scripts/verify-intent-router.cjs scripts/verify-intent-entitlements.cjs scripts/verify-intent-hf.cjs",
