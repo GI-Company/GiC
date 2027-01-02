@@ -7,6 +7,16 @@ import { trackConversion } from '@/lib/conversion-events';
 import { readMiniAnswer } from '@/lib/intent-mini-stream';
 import InferenceExamples from './InferenceExamples';
 
+// A prompt or response can itself contain Markdown, including closing fences.
+function literalBlock(text: string) {
+  let width = 3;
+  for (const match of text.matchAll(/`+/g)) {
+    width = Math.max(width, match[0].length + 1);
+  }
+  const fence = '`'.repeat(width);
+  return `${fence}\n${text}\n${fence}`;
+}
+
 export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheckpoint }) {
   const [prompt, setPrompt] = useState('');
   const [temperature, setTemperature] = useState(0.45);
@@ -61,7 +71,7 @@ export default function IntentMiniChat({ checkpoint }: { checkpoint: IntentCheck
   }
 
   function resultMarkdown() {
-    return `# GIC INTENT ${INTENT_CHECKPOINTS[checkpoint].label}\n\nExperimental model output; independently verify claims.\n\n## Prompt\n\n${submitted}\n\n## Output\n\n${answer}\n\nTemperature: ${runSettings.temperature}; top-K: ${runSettings.topK}; max new tokens: ${runSettings.maxTokens}.\n\nGenerated via Global Intent Company · https://www.globalintentcompany.space/intent/mini?checkpoint=${checkpoint}`;
+    return `# GIC INTENT ${INTENT_CHECKPOINTS[checkpoint].label}\n\nExperimental model output; independently verify claims.\n\n## Prompt\n\n${literalBlock(submitted)}\n\n## Output\n\n${literalBlock(answer)}\n\nTemperature: ${runSettings.temperature}; top-K: ${runSettings.topK}; max new tokens: ${runSettings.maxTokens}.\n\nGenerated via Global Intent Company · https://www.globalintentcompany.space/intent/mini?checkpoint=${checkpoint}`;
   }
 
   async function copyMarkdown() {
