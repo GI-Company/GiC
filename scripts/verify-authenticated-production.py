@@ -77,7 +77,12 @@ def check(page, email, password):
             raise ValueError('Logout request failed')
         signed_out = True
         page.goto(ORIGIN + '/intent', wait_until='domcontentloaded')
-        expect(page.get_by_text('You are using a guest session', exact=True)).to_be_visible()
+        # The guest welcome message only renders when a hosted model is online.
+        # Check the signed-out controls and storage without reading the session.
+        expect(page.get_by_role('button', name='Log in / Sign up', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='Sign out', exact=True)).to_have_count(0)
+        if not page.evaluate("() => !Object.keys(localStorage).includes('gic-loosemouth-session')"):
+            raise ValueError('Session still present after logout')
         print('PASS sign-out and guest session after reload')
     except Exception:
         # Browser errors can contain page text, request details or input values.

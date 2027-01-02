@@ -1,3 +1,4 @@
+import { syncStripeEntitlement } from '@/lib/stripe-entitlement-sync';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { SUPABASE_URL } from '@/lib/supabase-public';
@@ -64,24 +65,6 @@ async function markProcessed(eventId: string, eventType: string) {
   if (!response.ok) throw new Error('Webhook event record failed');
 }
 
-async function upsert(row: Record<string, unknown>) {
-  const key = serviceKey();
-  const response = await fetch(
-    new URL('/rest/v1/loosemouth_billing_entitlements?on_conflict=user_id', SUPABASE_URL),
-    {
-      method: 'POST',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: JSON.stringify(row),
-    },
-  );
-  if (!response.ok) throw new Error('Entitlement update failed');
-}
-
 export async function POST(req: NextRequest) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) return NextResponse.json({ error: 'Webhook not configured.' }, { status: 503 });
@@ -120,7 +103,7 @@ export async function POST(req: NextRequest) {
       }
       const active = ACTIVE_STATUSES.has(subscription.status);
       const periodEnd = subscription.items?.data?.[0]?.current_period_end;
-      await upsert({
+      await syncStripeEntitlement('loosemouth', serviceKey(), {
         user_id: userId,
         stripe_customer_id: subscription.customer,
         stripe_subscription_id: subscriptionId,
@@ -138,7 +121,7 @@ export async function POST(req: NextRequest) {
     const tier = object.metadata?.tier;
     if (userId) {
       const active = ACTIVE_STATUSES.has(object.status);
-      await upsert({
+      await syncStripeEntitlement('loosemouth', serviceKey(), {
         user_id: userId,
         stripe_customer_id: typeof object.customer === 'string' ? object.customer : null,
         stripe_subscription_id: object.id,
