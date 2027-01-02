@@ -174,3 +174,22 @@ test('unequal arrays distinguish a changed reading from a longer matching series
   assert.equal(removed.before, '0 (length 1)');
   assert.equal(removed.after, 'Absent (length 0)');
 });
+
+test('only ambiguous legacy series are withheld from automatic comparison', async () => {
+  const {comparableReadings} = load(target);
+  const readings = [['default','V'], ['A','unspecified'], ['A','V'], ['unspecified','default']]
+    .map(([channel, unit], index) => ({channel, unit, index, value:index, time:null}));
+  async function roundTrip(dataset) {
+    const saved = await encodeSnapshot('Project', 'Labels', events, {dataset});
+    const copy = await decodeSnapshot(saved);
+    assert.equal(copy.body, saved.body);
+    assert.deepEqual(JSON.parse(JSON.stringify(copy.dataset)), dataset);
+    return Array.from(comparableReadings(copy.dataset), row => row.index);
+  }
+  const legacy = {...data, readings};
+  assert.deepEqual(await roundTrip(legacy), [2,3]);
+  const current = {...legacy, labelEncoding:'empty-for-missing',
+    readings:[...readings, {channel:'', unit:'', index:4, value:1, time:null}]};
+  assert.deepEqual(await roundTrip(current), [0,1,2,3,4]);
+  await assert.rejects(roundTrip({...legacy, labelEncoding:'unknown'}), /invalid/);
+});

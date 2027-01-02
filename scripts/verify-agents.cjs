@@ -448,8 +448,8 @@ test('Blank sensor and units aliases use the same series as omitted labels',()=>
  const jsonl=[{value:1},{value:3,sensor:' ',units:''},{value:5,sensor:'A',units:'V'}].map(row=>JSON.stringify(row)).join('\n');
  for(const [file,input] of [['probe.csv',csv],['probe.jsonl',jsonl]]){
   const result=parseInstrumentText(input,file);
-  assert.deepEqual(Array.from(result.channels),['default','A']);
-  assert.deepEqual(Array.from(result.units),['unspecified','V']);
+  assert.deepEqual(Array.from(result.channels),['','A']);
+  assert.deepEqual(Array.from(result.units),['','V']);
   assert.deepEqual(Array.from(instrumentSeries(result.readings),group=>instrumentStatistics(group).mean),[2,5]);
  }
 });

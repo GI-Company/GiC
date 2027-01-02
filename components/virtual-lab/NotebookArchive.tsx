@@ -6,7 +6,7 @@ import { AUTH_STORAGE_KEY } from '@/lib/browser-session';
 import { formatInstrumentNumber, instrumentSeries, instrumentSeriesLabel, instrumentStatistics, matchedInstrumentSeries, recordedTimeRange, type Reading, type InstrumentImport } from '@/lib/virtual-lab-instruments';
 import {
   availableSlot, capacity, snapshotEntryLimit, differences, encodeSnapshot, matchesImport, snapshotStore,
-  type NotebookEntry, type Snapshot, type SnapshotMeta,
+  ambiguousLabels, comparableReadings, type Dataset, type NotebookEntry, type Snapshot, type SnapshotMeta,
 } from '@/lib/virtual-lab-snapshots';
 
 const field = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-base font-normal text-slate-900';
@@ -25,6 +25,8 @@ function ReadingSummary({ snapshot }: { snapshot:Snapshot }) {
         {series.map(([r],i)=><option key={i} value={i}>{instrumentSeriesLabel(r)}</option>)}
       </select>
     </label>
+    {snapshot.dataset && ambiguousLabels(snapshot.dataset, series[index][0]) &&
+      <p className="mt-2 text-amber-900">This older snapshot may combine missing and supplied labels in the same series. Reimport the source file to verify these statistics.</p>}
     <p className="mt-2 break-words">{stats.count} samples · Mean {formatInstrumentNumber(stats.mean)} · Range {formatInstrumentNumber(stats.min)} to {formatInstrumentNumber(stats.max)}</p>
     <p>{snapshot.dataset?.rejected} source rows rejected</p>
   </div>;
@@ -101,10 +103,20 @@ function sampleSummary(rows: Reading[]) {
   return `${count} ${count === 1 ? 'sample' : 'samples'} · Mean ${formatInstrumentNumber(mean)} · ${timeSummary(rows)}`;
 }
 
-function MatchedReadings({a,b}: {a:Reading[]; b:Reading[]}) {
+function MatchedReadings({a,b}: {a:Dataset; b:Dataset}) {
+  const first = useMemo(() => comparableReadings(a), [a]);
+  const second = useMemo(() => comparableReadings(b), [b]);
+  return <>
+    {(first.length !== a.readings.length || second.length !== b.readings.length) &&
+      <p className="mt-2 text-amber-900">Comparison skips older series with channel “default” or unit “unspecified” because those labels may stand for missing data. Reimport the original files to compare them.</p>}
+    <SeriesComparison a={first} b={second}/>
+  </>;
+}
+
+function SeriesComparison({a,b}: {a:Reading[]; b:Reading[]}) {
   const pairs = useMemo(() => matchedInstrumentSeries(a,b), [a,b]);
   const [index,setIndex] = useState(0);
-  if (!pairs.length) return <p className="mt-2">No channel and unit match exactly across both snapshots.</p>;
+  if (!pairs.length) return <p className="mt-2">No comparable channel and unit match exactly across both snapshots.</p>;
   const {left,right} = pairs[index];
   return <div className="mt-3">
     <label className="block font-semibold">Compare channel and unit
@@ -133,7 +145,7 @@ function Comparison({a,b}:{a:View;b:View}) {
           <strong className="text-amber-900"> Statistics exclude rejected rows.</strong>}
       </p>
       {first && second && <MatchedReadings key={a.snapshot.id + ':' + b.snapshot.id}
-        a={first.readings} b={second.readings}/>}
+        a={first} b={second}/>}
     </section>
   </>;
 }
@@ -206,7 +218,7 @@ export default function NotebookArchive({token,entries,omitted,instrument,fileHa
   function save() {
     void perform(async store=>{
       const data=await encodeSnapshot(project,title,entries,{omitted, dataset:include && attachable && instrument
-        ? {sourceHash:fileHash, readings:instrument.readings, rejected:instrument.rejected} : undefined});
+        ? {sourceHash:fileHash, labelEncoding:'empty-for-missing', readings:instrument.readings, rejected:instrument.rejected} : undefined});
       const {snapshot: saved, existingHistory} = await store.save(data, availableSlot(rows ?? []));
       return ()=>{
         setRows(existingHistory ?? [saved, ...(rows ?? [])]);
