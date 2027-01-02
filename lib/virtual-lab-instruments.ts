@@ -193,11 +193,24 @@ function groupReadings(rows: Reading[]) {
  return groups;
 }
 
-// Native option names collapse whitespace. Escape ambiguous spacing and
-// direction controls in the display only, after JSON has escaped literal backslashes.
+// Pin Unicode 17.0 Cf, Default_Ignorable_Code_Point and White_Space so the
+// same labels render identically with older browser Unicode tables. JSON
+// already escapes C0 controls. A single ordinary space stays readable.
+const ambiguousSpacing = new RegExp([
+ String.raw` {2,}|[\u0085\u00a0\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2`,
+ String.raw`\u115f-\u1160\u1680\u17b4-\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f`,
+ String.raw`\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{1343f}`,
+ String.raw`\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]`,
+].join(''), 'gu');
+
+// Quote before escaping so a literal backslash stays distinct from an escape.
+// Native option names can collapse whitespace or hide Unicode format marks.
 function quoteLabel(label: string) {
- return JSON.stringify(label).replace(/ {2,}|[^\S ]|[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-  run => ('\\u' + run.charCodeAt(0).toString(16).padStart(4, '0')).repeat(run.length));
+ return JSON.stringify(label).replace(ambiguousSpacing, run => {
+  if (run[0] === ' ') return '\\u0020'.repeat(run.length);
+  // JSON escapes use UTF-16 code units, including both halves of a supplementary mark.
+  return run.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+ });
 }
 
 export function instrumentSeriesLabel({channel, unit}: Reading) {

@@ -243,3 +243,29 @@ test('display labels distinguish separators, line breaks, quotes and collapsed s
   assert.equal(labels[7], '"X\\"Y" · "µV"');
   assert.deepEqual(Array.from(readings, r => [r.channel, r.unit]), pairs);
 });
+
+test('invisible format characters stay distinct in both parts of the series label', () => {
+  for (const mark of ['\u061c', '\u2060', '\u200c', '\u200d', '\u00ad', '\u034f', '\u{e0061}']) {
+    const annotated = 'A' + mark + 'B';
+    for (const field of ['channel', 'unit']) {
+      const fields = {channel: 'AB', unit: 'AB', [field]: annotated};
+      const label = instrumentSeriesLabel(fields);
+      assert.ok(!label.includes(mark), 'invisible character must be escaped');
+      assert.notEqual(label, '"AB" · "AB"');
+      assert.deepEqual(label.split(' · ').map(part => JSON.parse(part)), [fields.channel, fields.unit]);
+    }
+  }
+});
+
+test('series labels escape the full Unicode 17 Egyptian format range on older engines', () => {
+  const label = channel => instrumentSeriesLabel({channel, unit: 'V'});
+  for (let point = 0x13430; point <= 0x1343f; point++) {
+    const mark = String.fromCodePoint(point);
+    const displayed = label(mark);
+    assert.match(displayed, /^"\\ud80d\\udc3[0-9a-f]" · "V"$/);
+    assert.equal(JSON.parse(displayed.split(' · ')[0]), mark);
+  }
+  for (const neighbor of ['\u{1342f}', '\u{13440}']) {
+    assert.equal(label(neighbor), '"' + neighbor + '" · "V"');
+  }
+});
